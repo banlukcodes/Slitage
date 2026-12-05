@@ -214,6 +214,22 @@ slitage::ui::Knob* findKnob (juce::Component& c, const juce::String& paramID)
     return nullptr;
 }
 
+/** The first component of a type, anywhere in the editor. */
+template <typename T>
+T* findChild (juce::Component& c)
+{
+    for (auto* child : c.getChildren())
+    {
+        if (auto* t = dynamic_cast<T*> (child))
+            return t;
+
+        if (auto* t = findChild<T> (*child))
+            return t;
+    }
+
+    return nullptr;
+}
+
 bool snapshot (SlitageAudioProcessor& p, TestSignal& sig, int w, int h, const juce::File& file,
                const std::function<void (juce::Component&)>& prepare = {})
 {
@@ -318,8 +334,7 @@ int main (int argc, char** argv)
         check (std::abs (ir[(size_t) (100 + latency)] - 1.0f) < 1.0e-6f, "mix 0 % = dry signal, phase aligned");
         setParam (p, "mix", 100.0f);
 
-        // Every section off: the input, delayed by exactly the latency (bit-exact)
-        setParam (p, "tube_on", 0.0f);
+        // Both sections off: the input, delayed by exactly the latency (bit-exact)
         setParam (p, "tape_on", 0.0f);
         setParam (p, "codec_on", 0.0f);
         processSeconds (p, sig, 0.2, 512, 2);
@@ -332,8 +347,7 @@ int main (int argc, char** argv)
                 offRest += std::abs ((double) ir[i]);
 
         const float direct = ir[(size_t) (100 + latency)];
-        check (direct >= 1.0f && direct <= 1.0f && offRest <= 0.0, "every section off = the input delayed by exactly the latency, bit-exact");
-        setParam (p, "tube_on", 1.0f);
+        check (direct >= 1.0f && direct <= 1.0f && offRest <= 0.0, "both sections off = the input delayed by exactly the latency, bit-exact");
         setParam (p, "tape_on", 1.0f);
         setParam (p, "codec_on", 1.0f);
 
@@ -354,7 +368,6 @@ int main (int argc, char** argv)
         check (lowLatency == p.getEngine().getLatencySamplesFor (true) && lowLatency < latency / 10 && follows,
                "low latency: the host is told " + juce::String (lowLatency) + " samples (" + juce::String (lowMs, 2) + " ms) at once, and the engine follows");
 
-        setParam (p, "tube_on", 0.0f);
         setParam (p, "tape_on", 0.0f);
         processSeconds (p, sig, 0.2, 512, 2);
         p.getEngine().reset();
@@ -366,8 +379,7 @@ int main (int argc, char** argv)
                 lowRest += std::abs ((double) ir[i]);
 
         const float lowDirect = ir[(size_t) (100 + lowLatency)];
-        check (lowDirect >= 1.0f && lowDirect <= 1.0f && lowRest <= 0.0, "low latency, tube and tape off (codec on, but out of the chain): the input delayed by exactly the latency, bit-exact");
-        setParam (p, "tube_on", 1.0f);
+        check (lowDirect >= 1.0f && lowDirect <= 1.0f && lowRest <= 0.0, "low latency, cassette off (codec on, but out of the chain): the input delayed by exactly the latency, bit-exact");
         setParam (p, "tape_on", 1.0f);
 
         p.setLowLatency (false);
@@ -382,11 +394,11 @@ int main (int argc, char** argv)
     {
         struct Case { const char* name; std::vector<std::pair<const char*, float>> values; };
         const Case cases[] = {
-            { "default (tube, tape, codec 128 kbit/s)", {} },
-            { "tube only, drive +18 dB", { { "tape_on", 0.0f }, { "codec_on", 0.0f }, { "tube_drive", 18.0f } } },
-            { "tube 12AU7, bias -60 %", { { "tape_on", 0.0f }, { "codec_on", 0.0f }, { "tube_type", 2.0f }, { "tube_bias", -60.0f } } },
-            { "tape only, 7.5 ips, drive +6 dB", { { "tube_on", 0.0f }, { "codec_on", 0.0f }, { "tape_speed", 2.0f }, { "tape_drive", 6.0f } } },
-            { "codec only, 64 kbit/s", { { "tube_on", 0.0f }, { "tape_on", 0.0f }, { "bitrate", 64.0f } } },
+            { "default (cassette, codec 128 kbit/s)", {} },
+            { "cassette only, Type II, rec level +6 dB", { { "codec_on", 0.0f }, { "tape_type", 1.0f }, { "tape_drive", 6.0f } } },
+            { "cassette only, Type IV, portable deck, bias -60 %", { { "codec_on", 0.0f }, { "tape_type", 2.0f }, { "tape_deck", 2.0f }, { "tape_bias", -60.0f } } },
+            { "cassette only, 3rd generation", { { "codec_on", 0.0f }, { "tape_generation", 2.0f } } },
+            { "codec only, 64 kbit/s", { { "tape_on", 0.0f }, { "bitrate", 64.0f } } },
         };
 
         for (const auto& c : cases)
@@ -426,7 +438,7 @@ int main (int argc, char** argv)
             processSeconds (q, s, 0.3, 512, 2, [&] (const auto& b) { ok &= allFinite (b); });
             ok &= q.getLatencySamples() == q.getEngine().getLatencySamples() && q.getLatencySamples() > 0;
             rates << juce::String (rate / 1000.0, 1) << " kHz: " << juce::String (q.getCurrentLatencyMs(), 1) << " ms ("
-                  << q.getEngine().tube.getOversamplingFactor() << "x)  ";
+                  << q.getEngine().tape.getOversamplingFactor() << "x)  ";
         }
 
         check (ok, "44.1 to 192 kHz process cleanly, latency reported");
@@ -456,12 +468,14 @@ int main (int argc, char** argv)
     std::printf ("\n5. State save / restore\n");
     {
         SlitageAudioProcessor a;
-        setParam (a, "tube_drive", 17.5f);
-        setParam (a, "tube_type", 1.0f);
-        setParam (a, "tape_speed", 1.0f);
+        setParam (a, "tape_drive", 17.5f);
+        setParam (a, "tape_type", 1.0f);
+        setParam (a, "tape_deck", 2.0f);
         setParam (a, "tape_wow", 33.0f);
+        setParam (a, "tape_azimuth", -7.5f);
+        setParam (a, "tape_generation", 3.0f);
         setParam (a, "bitrate", 48.0f);
-        setParam (a, "chain", 3.0f);
+        setParam (a, "chain", 1.0f);
         setParam (a, "loss_mode", 1.0f);
         a.editorWidth = 1416;
         juce::MemoryBlock mb;
@@ -492,8 +506,8 @@ int main (int argc, char** argv)
 
         // Whole values are stored exactly: 0 dB must be a gain of exactly 1, not 0.99999994
         bool onTheStep = true;
-        const std::pair<const char*, float> wholeValues[] = { { "input", 0.0f }, { "output", 0.0f }, { "mix", 100.0f }, { "tube_drive", 6.0f },
-                                                              { "tube_bias", 0.0f }, { "tape_drive", 0.0f }, { "tape_bias", 0.0f },
+        const std::pair<const char*, float> wholeValues[] = { { "input", 0.0f }, { "output", 0.0f }, { "mix", 100.0f }, { "tape_drive", 6.0f },
+                                                              { "tape_azimuth", 0.0f }, { "tape_drive", 0.0f }, { "tape_bias", 0.0f },
                                                               { "tape_noise", -62.0f }, { "bitrate", 128.0f }, { "bandwidth", 16000.0f } };
 
         for (const auto& [pid, v] : wholeValues)
@@ -577,6 +591,61 @@ int main (int argc, char** argv)
 
         check (written && std::equal_to<double>() (newDefault, -20.0) && std::equal_to<double>() (foreignFile, -18.0),
                "new instances start at the default calibration from the menu; a foreign settings file is ignored");
+
+        // A session of Slitage 1.x: three sections in six orders, a tube and five tape speeds. Its order becomes
+        // the cassette first or the codec first, the tube and the tape speed are dropped, the rest keeps its values.
+        {
+            SlitageAudioProcessor current;
+            setParam (current, "tape_drive", 5.0f);
+            setParam (current, "bitrate", 96.0f);
+            juce::MemoryBlock saved;
+            current.getStateInformation (saved);
+            auto xml = juce::AudioProcessor::getXmlFromBinary (saved.getData(), (int) saved.getSize());
+            const bool built = xml != nullptr && xml->getChildByName ("SLITAGE_EXTRA") != nullptr;
+            juce::MemoryBlock old;
+
+            if (built)
+            {
+                // As 1.0 wrote it: its version, Codec > Tube > Tape (the third of its orders) in the session and in
+                // the A/B slots, and the tube's controls and the tape speed
+                xml->getChildByName ("SLITAGE_EXTRA")->setAttribute ("version", "1.0.0");
+
+                std::function<void (juce::XmlElement&)> oldOrder = [&oldOrder] (juce::XmlElement& e)
+                {
+                    for (auto* child : e.getChildIterator())
+                    {
+                        if (child->hasTagName ("PARAM") && child->getStringAttribute ("id") == "chain")
+                            child->setAttribute ("value", 2.0);
+
+                        oldOrder (*child);
+                    }
+                };
+
+                oldOrder (*xml);
+
+                for (const auto& [pid, value] : { std::pair<const char*, double> { "tube_on", 1.0 }, { "tube_type", 3.0 }, { "tube_drive", 12.0 },
+                                                  { "tube_bias", 0.0 }, { "tape_speed", 2.0 } })
+                {
+                    auto* param = xml->createNewChildElement ("PARAM");
+                    param->setAttribute ("id", pid);
+                    param->setAttribute ("value", value);
+                }
+
+                juce::AudioProcessor::copyXmlToBinary (*xml, old);
+            }
+
+            SlitageAudioProcessor upgraded;
+            upgraded.setStateInformation (old.getData(), (int) old.getSize());
+            upgraded.presets.selectSlot (1 - upgraded.presets.getActiveSlot());
+            const int otherSlotChain = juce::roundToInt (getParam (upgraded, "chain"));
+            upgraded.presets.selectSlot (1 - upgraded.presets.getActiveSlot());
+
+            check (built && juce::roundToInt (getParam (upgraded, "chain")) == 1 && otherSlotChain == 1
+                       && std::equal_to<float>() (getParam (upgraded, "tape_drive"), 5.0f) && std::abs (getParam (upgraded, "bitrate") - 96.0f) < 0.05f
+                       && upgraded.apvts.getParameter ("tube_drive") == nullptr,
+                   "a session of Slitage 1.x opens: Codec > Tube > Tape becomes Codec > Cassette (in both A/B slots), the tube and the "
+                   "tape speed are dropped, the rest keeps its values");
+        }
     }
 
     std::printf ("\n6. Presets and A/B\n");
@@ -665,21 +734,62 @@ int main (int argc, char** argv)
                               + juce::String (worst, 2) + " dB)");
 
         p.presets.loadFactoryPreset (0);
-        const float driveA = getParam (p, "tube_drive");
+        const float driveA = getParam (p, "tape_drive");
         p.presets.selectSlot (1);
-        setParam (p, "tube_drive", 20.0f);
+        setParam (p, "tape_drive", 20.0f);
         p.presets.selectSlot (0);
-        const bool backToA = std::abs (getParam (p, "tube_drive") - driveA) < 0.01f;
+        const bool backToA = std::abs (getParam (p, "tape_drive") - driveA) < 0.01f;
         p.presets.selectSlot (1);
-        const bool backToB = std::abs (getParam (p, "tube_drive") - 20.0f) < 0.01f;
+        const bool backToB = std::abs (getParam (p, "tape_drive") - 20.0f) < 0.01f;
         check (backToA && backToB, "A/B slots keep separate settings");
 
         const auto name = juce::String ("Slitage Test Preset ") + juce::String (juce::Random::getSystemRandom().nextInt (100000));
         check (p.presets.saveUserPreset (name), "user preset saved");
-        setParam (p, "tube_drive", 1.0f);
+        setParam (p, "tape_drive", 1.0f);
         const auto file = p.presets.getUserPresetFolder().getChildFile (name + ".slitagepreset");
-        check (p.presets.loadUserPreset (file) && std::abs (getParam (p, "tube_drive") - 20.0f) < 0.01f, "user preset loaded back");
+        check (p.presets.loadUserPreset (file) && std::abs (getParam (p, "tape_drive") - 20.0f) < 0.01f, "user preset loaded back");
         file.deleteFile();
+
+        // A preset file saved by Slitage 1.x: version 1, its last order (Tape > Codec > Tube), the tube's controls and
+        // the tape speed. It opens with the cassette first; the tube and the tape speed are dropped, the rest keeps
+        // its values. (Without the upgrade the order 5 would land on the codec first.)
+        {
+            setParam (p, "tape_drive", 7.0f);
+            setParam (p, "bitrate", 96.0f);
+            const auto oldName = name + " 1.0";
+            const bool saved = p.presets.saveUserPreset (oldName);
+            const auto oldFile = p.presets.getUserPresetFolder().getChildFile (oldName + ".slitagepreset");
+            bool rewritten = false;
+
+            if (auto xml = juce::XmlDocument::parse (oldFile); saved && xml != nullptr)
+            {
+                xml->setAttribute ("version", 1);
+
+                for (auto* child : xml->getChildIterator())
+                    if (child->hasTagName ("PARAM") && child->getStringAttribute ("id") == "chain")
+                        child->setAttribute ("value", 5.0);
+
+                for (const auto& [pid, value] : { std::pair<const char*, double> { "tube_on", 1.0 }, { "tube_type", 3.0 }, { "tube_drive", 12.0 },
+                                                  { "tube_bias", 0.0 }, { "tape_speed", 2.0 } })
+                {
+                    auto* param = xml->createNewChildElement ("PARAM");
+                    param->setAttribute ("id", pid);
+                    param->setAttribute ("value", value);
+                }
+
+                rewritten = xml->writeTo (oldFile);
+            }
+
+            setParam (p, "tape_drive", 1.0f);
+            setParam (p, "bitrate", 128.0f);
+            setParam (p, "chain", 1.0f);
+            const bool loaded = rewritten && p.presets.loadUserPreset (oldFile);
+            check (loaded && juce::roundToInt (getParam (p, "chain")) == 0 && std::abs (getParam (p, "tape_drive") - 7.0f) < 0.01f
+                       && std::abs (getParam (p, "bitrate") - 96.0f) < 0.05f,
+                   "a preset file of Slitage 1.x opens: Tape > Codec > Tube becomes Cassette > Codec, the tube and the tape speed "
+                   "are dropped, the rest keeps its values");
+            oldFile.deleteFile();
+        }
 
         // The latency mode and the calibration are not part of a sound: presets, A/B and undo leave them alone
         p.setLowLatency (true);
@@ -699,24 +809,24 @@ int main (int argc, char** argv)
     {
         SlitageAudioProcessor p;
         p.undoHistory.beginEdit();
-        setParam (p, "tube_drive", 11.0f);
+        setParam (p, "tape_drive", 11.0f);
         p.undoHistory.poll (false);
         p.undoHistory.undo();
-        const bool undone = std::abs (getParam (p, "tube_drive") - 6.0f) < 0.01f;
+        const bool undone = std::abs (getParam (p, "tape_drive")) < 0.01f;
         p.undoHistory.redo();
-        check (undone && std::abs (getParam (p, "tube_drive") - 11.0f) < 0.01f, "undo and redo of a knob change");
+        check (undone && std::abs (getParam (p, "tape_drive") - 11.0f) < 0.01f, "undo and redo of a knob change");
     }
     {
         // A switch changes its parameter in its own mouse-down, before the editor's listener for that click
         // begins the edit: the edit is undone to the values of the last poll before it
         SlitageAudioProcessor p;
         p.undoHistory.poll (false);
-        setParam (p, "tube_type", 3.0f);
+        setParam (p, "tape_type", 2.0f);
         p.undoHistory.beginEdit();
         p.undoHistory.poll (false);
         const bool recorded = p.undoHistory.canUndo();
         p.undoHistory.undo();
-        check (recorded && std::abs (getParam (p, "tube_type")) < 0.01f, "undo of a switch that changes on mouse-down");
+        check (recorded && std::abs (getParam (p, "tape_type")) < 0.01f, "undo of a switch that changes on mouse-down");
     }
     {
         // What a typed value becomes: the parameters read a minus sign or a dash, a decimal comma, the unit or
@@ -725,12 +835,12 @@ int main (int argc, char** argv)
         const auto utf8 = [] (const char* s) { return juce::String (juce::CharPointer_UTF8 (s)); };
         struct Case { const char* id; juce::String text; float expected; };
         const Case cases[] = {
-            { "tube_drive", "-6 dB", -6.0f },
-            { "tube_drive", utf8 ("\xe2\x88\x92" "6 dB"), -6.0f },   // minus sign
-            { "tube_drive", utf8 ("\xe2\x80\x93" "6"), -6.0f },      // en dash
-            { "tube_drive", "+6", 6.0f },
-            { "tube_drive", "6,5 dB", 6.5f },
-            { "tube_drive", "99", 36.0f },
+            { "tape_drive", "-6 dB", -6.0f },
+            { "tape_drive", utf8 ("\xe2\x88\x92" "6 dB"), -6.0f },   // minus sign
+            { "tape_drive", utf8 ("\xe2\x80\x93" "6"), -6.0f },      // en dash
+            { "tape_drive", "+6", 6.0f },
+            { "tape_drive", "6,5 dB", 6.5f },
+            { "tape_drive", "99", 24.0f },
             { "emph_high_freq", "4k", 4000.0f },
             { "emph_high_freq", "4 kHz", 4000.0f },
             { "emph_high_freq", "4,5 kHz", 4500.0f },
@@ -743,8 +853,14 @@ int main (int argc, char** argv)
             { "bitrate", "96", 96.0f },
             { "bitrate", "8,5", 8.5f },
             { "mix", "50 %", 50.0f },
-            { "tube_bias", "+20 %", 20.0f },
-            { "tube_bias", "-35", -35.0f },
+            { "tape_bias", "+20 %", 20.0f },
+            { "tape_bias", "-35", -35.0f },
+            { "tape_azimuth", utf8 ("+6\xe2\x80\xb2"), 6.0f },     // with the prime the knob shows
+            { "tape_azimuth", "-12,5", -12.5f },
+            { "tape_generation", "3", 2.0f },
+            { "tape_generation", "3rd", 2.0f },
+            { "tape_generation", "3rd gen", 2.0f },
+            { "tape_generation", "9", 4.0f },
             { "tape_noise", "-60 dBFS", -60.0f },
             { "tape_noise", "Off", slitage::params::noiseOffDb },
         };
@@ -766,8 +882,8 @@ int main (int argc, char** argv)
         // Escape and text that is no value leave it alone, and a press elsewhere sets it as a step of its own
         SlitageAudioProcessor p;
         std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
-        auto* drive = findKnob (*ed, "tube_drive");
-        auto* bias = findKnob (*ed, "tube_bias");
+        auto* drive = findKnob (*ed, "tape_drive");
+        auto* bias = findKnob (*ed, "tape_bias");
         auto* noise = findKnob (*ed, "tape_noise");
         auto* bandwidth = findKnob (*ed, "bandwidth");
         const auto near = [&] (const char* id, float v) { return std::abs (getParam (p, id) - v) < 0.01f; };
@@ -781,22 +897,22 @@ int main (int argc, char** argv)
             auto& field = drive->getValueEditor();
             p.undoHistory.poll (false);
             drive->showValueEditor();
-            const bool opened = drive->isEditingValue() && field.getText() == p.apvts.getParameter ("tube_drive")->getCurrentValueAsText()
+            const bool opened = drive->isEditingValue() && field.getText() == p.apvts.getParameter ("tape_drive")->getCurrentValueAsText()
                                 && field.getHighlightedText() == field.getText();
             field.setText ("-6 dB");
             drive->closeValueEditor (true);
-            const bool set = ! drive->isEditingValue() && near ("tube_drive", -6.0f);
+            const bool set = ! drive->isEditingValue() && near ("tape_drive", -6.0f);
             p.undoHistory.undo();
-            check (opened && set && near ("tube_drive", 6.0f), "a value typed under a knob is set with Enter and undone in one step");
+            check (opened && set && near ("tape_drive", 0.0f), "a value typed under a knob is set with Enter and undone in one step");
 
             drive->showValueEditor();
             field.setText ("12");
             drive->closeValueEditor (false);
-            const bool escaped = near ("tube_drive", 6.0f);
+            const bool escaped = near ("tape_drive", 0.0f);
             drive->showValueEditor();
             field.setText ("loud");
             drive->closeValueEditor (true);
-            check (escaped && near ("tube_drive", 6.0f) && ! p.undoHistory.canUndo(), "Escape, and text that is no value, change nothing");
+            check (escaped && near ("tape_drive", 0.0f) && ! p.undoHistory.canUndo(), "Escape, and text that is no value, change nothing");
 
             // A press in the field keeps it open; a press on another knob sets the value first, then the
             // editor begins the step of that knob's drag
@@ -807,14 +923,14 @@ int main (int argc, char** argv)
             drive->pressedWhileEditing (field);
             const bool stayed = drive->isEditingValue();
             drive->pressedWhileEditing (bias->slider);
-            const bool typed = ! drive->isEditingValue() && near ("tube_drive", -3.0f);
+            const bool typed = ! drive->isEditingValue() && near ("tape_drive", -3.0f);
             p.undoHistory.beginEdit();
-            setParam (p, "tube_bias", 40.0f);
+            setParam (p, "tape_bias", 40.0f);
             p.undoHistory.poll (false);
             p.undoHistory.undo();
-            const bool dragUndone = near ("tube_bias", 0.0f) && near ("tube_drive", -3.0f);
+            const bool dragUndone = near ("tape_bias", 0.0f) && near ("tape_drive", -3.0f);
             p.undoHistory.undo();
-            check (stayed && typed && dragUndone && near ("tube_drive", 6.0f),
+            check (stayed && typed && dragUndone && near ("tape_drive", 0.0f),
                    "a press elsewhere sets the typed value as an undo step of its own");
 
             noise->setValueFromText ("-60");
@@ -869,68 +985,186 @@ int main (int argc, char** argv)
                    + juce::String (second->getHeight()) + ")");
     }
     {
-        // The plates stand in the order of the signal chain, and choosing a section for a box of the
-        // chain swaps it with the section that was there
+        // The signal chain: Swap order (or a click on a section) swaps the cassette and the codec
         SlitageAudioProcessor q;
         q.prepareToPlay (fs, 512);
         std::unique_ptr<juce::AudioProcessorEditor> ed (q.createEditor());
         auto* editor = dynamic_cast<SlitageAudioProcessorEditor*> (ed.get());
-        // The display of each section: the tube's VU meter, the tape's oscilloscope, the codec's goniometer
-        slitage::ui::VuMeterView* tubeMeter = nullptr;
-        slitage::ui::ScopeView* tapeScope = nullptr;
-        slitage::ui::GoniometerView* goniometer = nullptr;
+        auto* chain = findChild<slitage::ui::ChainView> (*ed);
+        bool swaps = editor != nullptr && chain != nullptr && chain->getChain() == 0;
+
+        if (swaps)
+        {
+            chain->swap();
+            editor->settleForSnapshot (1);
+            swaps &= juce::roundToInt (getParam (q, "chain")) == 1 && chain->getChain() == 1;
+            chain->swap();
+            editor->settleForSnapshot (1);
+            swaps &= juce::roundToInt (getParam (q, "chain")) == 0 && chain->getChain() == 0;
+        }
+
+        swaps &= slitage::ui::ChainView::swapped (0) == 1 && slitage::ui::ChainView::swapped (1) == 0;
+        check (swaps, "Swap order swaps the cassette and the codec in the signal chain, and back");
+    }
+    {
+        // AUTO off: the manual bandwidth starts where the automatic one was (64 kbit/s in stereo: 11 kHz)
+        SlitageAudioProcessor q;
+        setParam (q, "bitrate", 64.0f);
+        q.prepareToPlay (fs, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (q.createEditor());
+        juce::TextButton* autoButton = nullptr;
 
         std::function<void (juce::Component&)> find = [&] (juce::Component& c)
         {
             for (auto* child : c.getChildren())
             {
-                if (auto* v = dynamic_cast<slitage::ui::VuMeterView*> (child))
-                    tubeMeter = v;
-                else if (auto* s = dynamic_cast<slitage::ui::ScopeView*> (child))
-                    tapeScope = s;
-                else if (auto* gm = dynamic_cast<slitage::ui::GoniometerView*> (child))
-                    goniometer = gm;
+                if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->getButtonText() == "Auto")
+                    autoButton = b;
 
                 find (*child);
             }
         };
 
         find (*ed);
-        bool follows = editor != nullptr && tubeMeter != nullptr && tapeScope != nullptr && goniometer != nullptr;
+        const float autoBefore = getParam (q, "bandwidth_auto");
 
-        for (int order = 0; follows && order < slitage::dsp::numChainOrders; ++order)
+        if (autoButton != nullptr && autoButton->onClick)
+            autoButton->onClick();
+
+        const float expected = (float) slitage::dsp::autoBandwidthHz (64.0, 2);
+        check (autoButton != nullptr && autoBefore > 0.5f && getParam (q, "bandwidth_auto") < 0.5f
+                   && std::abs (getParam (q, "bandwidth") - expected) < 1.0f && std::abs (expected - 11000.0f) < 1.0f,
+               "AUTO off keeps the lowpass where it was: " + juce::String (getParam (q, "bandwidth") / 1000.0f, 2) + " kHz at 64 kbit/s");
+    }
+    {
+        // The cassette's display: the hubs turn while audio plays and stand still when it stops; the record
+        // meter reads the calibration tone at 0 dB and follows the record level
+        SlitageAudioProcessor q;
+        setParam (q, "codec_on", 0.0f);
+        q.prepareToPlay (fs, 800);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (q.createEditor());
+        auto* editor = dynamic_cast<SlitageAudioProcessorEditor*> (ed.get());
+        auto* cassette = findChild<slitage::ui::CassetteView> (*ed);
+
+        if (editor == nullptr || cassette == nullptr)
         {
-            setParam (q, "chain", (float) order);
-            editor->settleForSnapshot (1);
-            const std::array<int, 3> x { { tubeMeter->getX(), tapeScope->getX(), goniometer->getX() } };
-            const auto& o = slitage::dsp::chainOrders[(size_t) order];
-            follows &= x[(size_t) o[0]] < x[(size_t) o[1]] && x[(size_t) o[1]] < x[(size_t) o[2]];
+            check (false, "the cassette's display is found in the editor");
         }
+        else
+        {
+            int64_t n = 0;
+            auto playTone = [&] (int ticks, std::vector<float>* trace = nullptr)
+            {
+                // A tick of the display per 800 samples: 60 a second at 48 kHz
+                const double amp = std::pow (10.0, -18.0 / 20.0) * std::sqrt (2.0);
+                juce::AudioBuffer<float> buffer (2, 800);
+                juce::MidiBuffer midi;
 
-        bool swaps = true;
-
-        for (int order = 0; order < slitage::dsp::numChainOrders; ++order)
-            for (int slot = 0; slot < 3; ++slot)
-                for (int s = 0; s < 3; ++s)
+                for (int t = 0; t < ticks; ++t)
                 {
-                    const auto section = (slitage::dsp::Section) s;
-                    const int next = slitage::ui::ChainView::orderWith (order, slot, section);
-
-                    if (next < 0)
+                    for (int i = 0; i < 800; ++i, ++n)
                     {
-                        swaps = false;
-                        continue;
+                        const float x = (float) (amp * std::sin (2.0 * juce::MathConstants<double>::pi * 1000.0 * (double) n / fs));
+                        buffer.setSample (0, i, x);
+                        buffer.setSample (1, i, x);
                     }
 
-                    const auto& a = slitage::dsp::chainOrders[(size_t) order];
-                    const auto& b = slitage::dsp::chainOrders[(size_t) next];
-                    const auto from = (size_t) (std::find (a.begin(), a.end(), section) - a.begin());
+                    q.processBlock (buffer, midi);
+                    editor->settleForSnapshot (1);
 
-                    for (size_t k = 0; k < 3; ++k)
-                        swaps &= b[k] == (k == (size_t) slot ? section : (k == from ? a[(size_t) slot] : a[k]));
+                    if (trace != nullptr)
+                        trace->push_back (cassette->getLevelDb (0));
                 }
+            };
 
-        check (follows && swaps, "the plates follow all six orders of the signal chain; choosing a section for a box swaps the two");
+            const float still = cassette->getSpeed();
+            std::vector<float> rise;
+            playTone (120, &rise);
+            const float playing = cassette->getSpeed();
+            const float atReference = cassette->getLevelDb (0);
+
+            // How the record meter rises when the tone starts: the time to 99 % of its reading, and how far
+            // it goes past it (a tick is 1/60 s)
+            int ticksTo99 = -1;
+            float highest = -100.0f;
+
+            for (size_t t = 0; t < rise.size(); ++t)
+            {
+                if (ticksTo99 < 0 && std::pow (10.0f, (rise[t] - atReference) / 20.0f) >= 0.99f)
+                    ticksTo99 = (int) t + 1;
+
+                highest = juce::jmax (highest, rise[t]);
+            }
+
+            const double riseSeconds = ticksTo99 / 60.0;
+            setParam (q, "tape_drive", 6.0f);
+            playTone (120);
+            const float atPlus6 = cassette->getLevelDb (1);
+            editor->settleForSnapshot (120);   // the host stops sending audio
+            const float stopped = cassette->getSpeed();
+            check (still <= 0.0f && playing > 0.99f && stopped <= 0.0f,
+                   "the hubs turn while audio plays and stand still when it stops (speed " + juce::String (still, 2) + ", "
+                       + juce::String (playing, 3) + ", " + juce::String (stopped, 2) + ")");
+            check (std::abs (atReference) < 0.3f && std::abs (atPlus6 - 6.0f) < 0.3f,
+                   "the record meter reads the calibration tone at 0 dB (" + juce::String (atReference, 2) + " dB), and at "
+                       + juce::String (atPlus6, 2) + " dB with the record level at +6 dB");
+            check (riseSeconds > 0.27 && riseSeconds < 0.33 && highest - atReference < 0.02f,
+                   "the record meter rises as a VU meter: 99 % of the reading after " + juce::String (1000.0 * riseSeconds, 0)
+                       + " ms (IEC 60268-17: 300 ms +- 10 %), without overshoot (" + juce::String (highest - atReference, 3) + " dB)");
+        }
+    }
+    {
+        // The codec's display: above the codec's lowpass nothing is decoded; below it the blue bars carry
+        // the music as the white ones do
+        SlitageAudioProcessor q;
+        setParam (q, "tape_on", 0.0f);
+        setParam (q, "bitrate", 64.0f);
+        q.prepareToPlay (fs, 800);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (q.createEditor());
+        auto* editor = dynamic_cast<SlitageAudioProcessorEditor*> (ed.get());
+        auto* spectrum = findChild<slitage::ui::SpectrumView> (*ed);
+
+        if (editor == nullptr || spectrum == nullptr)
+        {
+            check (false, "the codec's display is found in the editor");
+        }
+        else
+        {
+            TestSignal sig (fs);
+
+            for (int t = 0; t < 120; ++t)
+            {
+                processSeconds (q, sig, 1.0 / 60.0, 800, 2);
+                editor->settleForSnapshot (1);
+            }
+
+            using View = slitage::ui::SpectrumView;
+            const double lowpass = slitage::dsp::autoBandwidthHz (64.0, 2);
+            float above = -200.0f, inputAbove = -200.0f;
+            double powerIn = 0.0, powerOut = 0.0;
+
+            for (int b = 0; b < View::numBars; ++b)
+            {
+                const double lo = View::barEdgeHz (b), hi = View::barEdgeHz (b + 1);
+
+                if (lo > 1.05 * lowpass)
+                {
+                    above = std::max (above, spectrum->getShownDb (b, true));
+                    inputAbove = std::max (inputAbove, spectrum->getShownDb (b, false));
+                }
+                else if (lo >= 200.0 && hi <= 4000.0)
+                {
+                    powerIn += std::pow (10.0, spectrum->getShownDb (b, false) / 10.0);
+                    powerOut += std::pow (10.0, spectrum->getShownDb (b, true) / 10.0);
+                }
+            }
+
+            const double inBand = 10.0 * std::log10 ((powerOut + 1.0e-30) / (powerIn + 1.0e-30));
+            check (above < View::floorDb && inputAbove > View::floorDb + 12.0f && std::abs (inBand) < 1.5,
+                   "the spectrum shows nothing decoded above the lowpass (" + juce::String (lowpass / 1000.0, 1) + " kHz: at most "
+                       + juce::String (above, 1) + " dB, the input up to " + juce::String (inputAbove, 1)
+                       + " dB), and 200 Hz - 4 kHz decoded within " + juce::String (inBand, 2) + " dB of the input");
+        }
     }
     {
         SlitageAudioProcessor p;
@@ -957,16 +1191,20 @@ int main (int argc, char** argv)
             ok &= found;
         };
 
-        load ("Crushed Tube");
-        ok &= snapshot (p, sig, 1180, 760, outDir.getChildFile ("editor_crushed_tube.png"));
-        load ("Power Amp Crunch");
-        ok &= snapshot (p, sig, 1180, 760, outDir.getChildFile ("editor_power_tubes.png"),
+        load ("Chrome on a Studio Deck");
+        ok &= snapshot (p, sig, 1180, 760, outDir.getChildFile ("editor_chrome.png"));
+        load ("Metal Headroom");
+        ok &= snapshot (p, sig, 1180, 760, outDir.getChildFile ("editor_typed_value.png"),
                         [] (juce::Component& editor)
                         {
-                            // The field for an exact value, open under the drive with the value selected
-                            if (auto* k = findKnob (editor, "tube_drive"))
+                            // The field for an exact value, open under the record level with the value selected
+                            if (auto* k = findKnob (editor, "tape_drive"))
                                 k->showValueEditor();
                         });
+        load ("Portable Player");
+        ok &= snapshot (p, sig, 1180, 760, outDir.getChildFile ("editor_portable.png"));
+        load ("Video Call Dropouts");
+        ok &= snapshot (p, sig, 1180, 760, outDir.getChildFile ("editor_dropouts.png"));
         load ("Worn Cassette");
         ok &= snapshot (p, sig, 1180, 760, outDir.getChildFile ("editor_worn_cassette.png"));
         load ("Underwater Robot");

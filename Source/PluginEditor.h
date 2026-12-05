@@ -27,9 +27,8 @@ public:
     void tick (float dt);
 
 private:
-    /** The parts of the window that do not move (the foil, the plates and their bands), drawn once into
-        an image: drawBackdrop() shows it, paintBackdrop() draws it. */
-    void drawBackdrop (juce::Graphics&);
+    /** The parts of the window that do not move (the sky, the header bar, the panes of glass, the bands
+        and the wells of the displays), drawn once into an image. */
     void paintBackdrop (juce::Graphics&);
 
     void showPresetMenu();
@@ -46,7 +45,8 @@ private:
     juce::LookAndFeel& lnf;
 
     // Header
-    juce::TextButton presetButton, saveButton { "SAVE" }, abA { "A" }, abB { "B" }, abCopy { "A > B" }, bypassButton { "BYPASS" };
+    PresetField presetButton;
+    juce::TextButton saveButton { "Save" }, abA { "A" }, abB { "B" }, abCopy, bypassButton { "Bypass" };
     IconButton prevPreset { "Previous preset", IconButton::Icon::Previous },
                nextPreset { "Next preset", IconButton::Icon::Next },
                undoButton { "Undo", IconButton::Icon::Undo },
@@ -54,48 +54,38 @@ private:
                menuButton { "Menu", IconButton::Icon::Menu };
     juce::TextEditor presetNameEditor;
 
-    // Tube
-    PowerButton tubePower;
-    GroupedChoice tubeType;   // preamp | power
-    Knob tubeDrive, tubeBias;
-    VuMeterView tubeMeter;
-
-    // Tape
+    // Cassette
     PowerButton tapePower;
-    GroupedChoice tapeSpeed;   // cassette | reel to reel
-    Knob tapeDrive, tapeBias, tapeWow, tapeFlutter, tapeNoise;
-    ScopeView tapeScope;
+    SegmentedChoice tapeType, tapeDeck;
+    Knob tapeDrive, tapeBias, tapeWow, tapeFlutter, tapeWear, tapeAzimuth, tapeNoise, tapeGeneration;
+    CassetteView cassette;
 
     // Codec
     PowerButton codecPower;
     SegmentedChoice blockChoice, lossMode, listen;
     Knob bitrate, bandwidth, packetLoss, jitter;
-    juce::TextButton jointButton { "JOINT STEREO" }, autoButton { "AUTO" };
-    GoniometerView goniometer;
+    juce::TextButton jointButton { "Joint stereo" }, autoButton { "Auto" };
+    SpectrumView spectrum;
 
     // Global
     ChainView chainView;
-    Knob emphLow, emphLowFreq, emphHigh, emphHighFreq;   // around the tube and the tape
+    Knob emphLow, emphLowFreq, emphHigh, emphHighFreq;   // around the cassette
     Knob input, output, mix;
     LevelMeters meters;
     MenuLabel calibrationLabel;   // 0 VU = -18 dBFS
-    juce::TextButton lowLatencyButton { "LOW LATENCY" };
+    juce::TextButton lowLatencyButton { "Low latency" };
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment, jointAttachment;
     juce::ParameterAttachment autoAttachment;
 
-    // Layout
     CachedLayer backdrop { 0.5f };
-    juce::Rectangle<int> headerArea, globalCard, chainLabel, emphasisLabel, levelLabel, latencyArea;
-    std::array<juce::Rectangle<int>, 3> cards, bands;   // by section (tube, tape, codec), placed in chain order
-    std::array<juce::Rectangle<int>, 4> rowLabels;   // TYPE, SPEED, BLOCK, LISTEN
+    juce::Rectangle<int> latencyArea;
 
     // What is shown
     juce::String shownPresetText, shownPresetTip, shownLatency;
-    std::array<bool, 3> sectionOn { { true, true, true } };
-    bool shownLowLatency = false, shownPowerTube = false;
+    std::array<bool, 2> sectionOn { { true, true } };   // cassette, codec
+    bool shownLowLatency = false;
     double shownCalibration = 0.0;
-    int shownChain = 0;
     juce::String shownAutoBandwidth;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainView)

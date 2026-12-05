@@ -9,22 +9,17 @@
 
 namespace slitage::dsp
 {
-/** The three sections of the chain. */
-enum class Section { tube = 0, tape, codec };
+/** The two sections of the chain. */
+enum class Section { cassette = 0, codec };
 
-/** Every order of the three sections, in the order of the Signal Chain parameter. The first four are
-    the orders of version 1.0, so saved settings keep their chain. */
-inline constexpr int numChainOrders = 6;
-inline constexpr std::array<std::array<Section, 3>, numChainOrders> chainOrders { {
-    { { Section::tube,  Section::tape,  Section::codec } },
-    { { Section::tape,  Section::tube,  Section::codec } },
-    { { Section::codec, Section::tube,  Section::tape  } },
-    { { Section::codec, Section::tape,  Section::tube  } },
-    { { Section::tube,  Section::codec, Section::tape  } },
-    { { Section::tape,  Section::codec, Section::tube  } } } };
+/** Both orders of the sections, in the order of the Signal Chain parameter. */
+inline constexpr int numChainOrders = 2;
+inline constexpr std::array<std::array<Section, 2>, numChainOrders> chainOrders { {
+    { { Section::cassette, Section::codec } },
+    { { Section::codec, Section::cassette } } } };
 
 /** The index in chainOrders of an order (-1 if it is not one). */
-int chainIndexOf (const std::array<Section, 3>& order) noexcept;
+int chainIndexOf (const std::array<Section, 2>& order) noexcept;
 
 struct EngineParams
 {
@@ -33,28 +28,28 @@ struct EngineParams
     double mix = 1.0;          // 0 = dry, 1 = processed
     bool bypass = false;       // the aligned dry signal (same latency, so nothing jumps in time)
     int chain = 0;             // index into chainOrders
-    bool tubeOn = true, tapeOn = true, codecOn = true;
+    bool tapeOn = true, codecOn = true;
 
-    /** Low latency, for recording and monitoring through the tube and the tape: the codec is taken out
-        of the chain (it needs a whole frame, 43 ms at 48 kHz) and the tape's wow/flutter delay is
+    /** Low latency, for recording and monitoring through the cassette: the codec is taken out of the
+        chain (it needs a whole frame, 43 ms at 48 kHz) and the cassette's wow/flutter delay is
         shortened. A different latency, so it is a mode, not a parameter: switching mutes for a moment. */
     bool lowLatency = false;
 
-    /** Calibration: the level in dBFS that the tube and the tape treat as 0 VU (EBU R68: -18, SMPTE
-        RP155: -20). A tone at this level behaves as the alignment tone does at -18 dBFS. A studio
-        setting, like the latency mode. */
+    /** Calibration: the level in dBFS that the cassette treats as its reference level, 0 dB = 200 nWb/m
+        (EBU R68: -18, SMPTE RP155: -20). A tone at this level behaves as the reference tone does at
+        -18 dBFS. A studio setting, like the latency mode. */
     double calibrationDbfs = alignmentRmsDbfs;
 
-    /** Pre-emphasis before the tube and the tape, and the exact de-emphasis after each. */
+    /** Pre-emphasis before the cassette, and the exact de-emphasis after it. */
     EmphasisSettings emphasis;
 
-    TubeSettings tube;
     TapeSettings tape;
     CodecSettings codec;
 };
 
-/** The whole plug-in without parameters and GUI: input gain, the three sections in any order, then mix
-    and output gain. The latency is the same for every order and setting; only the latency mode changes it. */
+/** The whole plug-in without parameters and GUI: input gain, the two sections in either order, then mix
+    and output gain. The latency is the same for both orders and every setting; only the latency mode
+    changes it. */
 class Engine
 {
 public:
@@ -77,20 +72,15 @@ public:
     /** The order the audio runs through now (it follows a change after a short fade). */
     int getAppliedChain() const noexcept     { return appliedChain; }
 
-    TubeSection tube;
     TapeSection tape;
     CodecStage codec;
 
-    /** The tape's input and output, for the oscilloscope. */
-    ScopeTap tapeScope;
-
-    /** The codec's input and output in stereo, for the goniometer. */
-    GonioTap codecGonio;
-
-    /** Levels for the meters (linear). Peaks hold the maximum until the GUI takes them. */
+    /** Levels for the meters (linear). Peaks hold the maximum until the GUI takes them. samples counts
+        what has been processed, so the display knows whether audio runs. */
     struct Meters
     {
         std::atomic<float> inPeak { 0.0f }, inRms { 0.0f }, outPeak { 0.0f }, outRms { 0.0f };
+        std::atomic<int64_t> samples { 0 };
     };
 
     Meters meters;

@@ -3,19 +3,21 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "LookAndFeel.h"
+
 #include <functional>
-#include <vector>
 
 namespace slitage::ui
 {
-/** Rotary knob with a caption above and the current value below. A click on the value opens a field for an
-    exact value: Enter or a click elsewhere sets what was typed, Escape leaves the value as it was. */
+/** Rotary knob of clear glass with a caption above and the current value in a small field below. A click
+    on the value opens it for an exact value: Enter or a click elsewhere sets what was typed, Escape
+    leaves the value as it was. */
 class Knob : public juce::Component,
              public juce::TooltipClient
 {
 public:
     Knob (juce::AudioProcessorValueTreeState& state, const juce::String& paramID, const juce::String& caption,
-          juce::Colour accent, bool bipolar = false);
+          const Accent& accent, bool bipolar = false);
     ~Knob() override;
 
     void paint (juce::Graphics&) override;
@@ -49,6 +51,10 @@ public:
     /** Called just before and just after a typed value is set: the editor makes it an undo step of its own. */
     std::function<void()> onBeginEdit, onEndEdit;
 
+    /** The space a knob of diameter d takes: its caption above, its value below. */
+    static constexpr int captionHeight = 20, valueHeight = 23;
+    static int heightFor (int diameter) noexcept   { return captionHeight + diameter + valueHeight; }
+
     juce::Slider slider;
 
 private:
@@ -60,12 +66,12 @@ private:
         Knob& knob;
     };
 
-    juce::Rectangle<int> valueArea() const   { return getLocalBounds().withTop (getHeight() - 18); }
-    juce::Rectangle<int> fieldArea() const   { return valueArea().withSizeKeepingCentre (juce::jmin (getWidth() - 4, 84), 18); }
+    juce::String shownText() const;
+    juce::Rectangle<int> valueArea() const;   // the field the value is shown in
     void setHot (bool);
 
     juce::String caption;
-    juce::Colour accent;
+    const Accent& accent;
     juce::RangedAudioParameter& param;
     std::function<juce::String()> valueText;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
@@ -74,12 +80,13 @@ private:
     bool hot = false;   // the pointer is on the value
 };
 
-/** Segmented switch for a choice or on/off parameter (e.g. GAP | REPEAT). */
+/** A row of segments for a choice or on/off parameter (e.g. Gap | Repeat): white gel, the selected
+    segment in the section's colour. */
 class SegmentedChoice : public juce::Component,
                         public juce::SettableTooltipClient
 {
 public:
-    SegmentedChoice (juce::RangedAudioParameter& param, juce::StringArray labels, juce::Colour accent);
+    SegmentedChoice (juce::RangedAudioParameter& param, juce::StringArray labels, const Accent& accent);
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -88,55 +95,23 @@ public:
 
 private:
     juce::StringArray labels;
-    juce::Colour accent;
+    const Accent& accent;
     int selected = 0;
     juce::ParameterAttachment attachment;
 };
 
-/** A segmented switch whose segments stand in labelled groups, such as the tape speeds: cassette, and the
-    speeds of reel-to-reel machines. The parameter's choices run through the groups in order. */
-class GroupedChoice : public juce::Component,
-                      public juce::SettableTooltipClient
-{
-public:
-    struct Group
-    {
-        juce::String caption;
-        juce::StringArray labels;
-        float weight = 1.0f;   // its share of the width
-    };
-
-    GroupedChoice (juce::RangedAudioParameter& param, std::vector<Group> groups, juce::Colour accent);
-
-    void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent&) override;
-
-    int getSelected() const noexcept   { return selected; }
-
-    static constexpr float captionHeight = 14.0f, gap = 12.0f;
-
-private:
-    std::vector<juce::Rectangle<float>> slotAreas() const;
-
-    std::vector<Group> groups;
-    juce::Colour accent;
-    int selected = 0;
-    juce::ParameterAttachment attachment;
-};
-
-/** Round on/off switch with a power symbol, drawn on a section's coloured band: white when on, black when off. */
+/** A section's on/off switch: a round glass button with the power symbol, green while the section is on. */
 class PowerButton : public juce::Button
 {
 public:
-    PowerButton (juce::AudioProcessorValueTreeState& state, const juce::String& paramID, const juce::String& name, juce::Colour accent);
+    PowerButton (juce::AudioProcessorValueTreeState& state, const juce::String& paramID, const juce::String& name);
     void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 
 private:
-    juce::Colour accent;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> attachment;
 };
 
-/** Text engraved in the plate with a small chevron: a click opens a menu (e.g. the calibration). */
+/** Text with a small triangle: a click opens a menu (e.g. the calibration). */
 class MenuLabel : public juce::Component,
                   public juce::SettableTooltipClient
 {
@@ -158,7 +133,7 @@ private:
     bool hot = false;
 };
 
-/** Small button that draws a vector icon. */
+/** A round key of white gel with an icon, in the header bar. */
 class IconButton : public juce::Button
 {
 public:
@@ -169,5 +144,19 @@ public:
 
 private:
     Icon icon;
+};
+
+/** The preset's name in a sunken field with a small triangle: a click opens the preset menu. While a
+    name is typed for saving, the field stays and the editor lies over it. */
+class PresetField : public juce::Button
+{
+public:
+    PresetField() : juce::Button ("Presets") {}
+
+    void setEditing (bool shouldBeEditing)   { editing = shouldBeEditing; repaint(); }
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+
+private:
+    bool editing = false;
 };
 } // namespace slitage::ui

@@ -1,5 +1,7 @@
 #include "AnalogSections.h"
 
+#include <tuple>
+
 namespace slitage::dsp
 {
 namespace
@@ -82,145 +84,6 @@ void OversampledSection::updateActive (const Ramp& wet) noexcept
 }
 
 //==============================================================================
-void TubeSection::prepare (double sampleRate, int maxBlockSize, int numChannels)
-{
-    const double rate = prepareOversampling (sampleRate, maxBlockSize, numChannels);
-    stage.prepare (rate, numCh);
-    power.prepare (rate, numCh);
-
-    for (int c = 0; c < 2; ++c)
-    {
-        align[(size_t) c].assign ((size_t) PowerStage::delaySamples, 0.0f);
-        powerOut[(size_t) c].assign ((size_t) (maxBlock * factor), 0.0f);
-    }
-
-    prepareAlignment (PowerStage::delaySamples / factor, PowerStage::delaySamples / factor);
-    reset();
-}
-
-void TubeSection::reset()
-{
-    applied = wanted;
-    applySettings();
-    stage.reset();
-    power.reset();
-    wet.reset (wantedOn ? 1.0 : 0.0);
-    running = false;
-
-    for (auto& a : align)
-        std::fill (a.begin(), a.end(), 0.0f);
-
-    alignPos = 0;
-    resetOversampling (wantedOn);
-}
-
-void TubeSection::setSettings (bool on, const TubeSettings& s) noexcept
-{
-    wantedOn = on;
-    wanted = s;
-}
-
-void TubeSection::updateTargets() noexcept
-{
-    // A new tube type is fitted while the section is silent
-    if (wanted.type != applied.type && silent (wet))
-        applied.type = wanted.type;
-
-    const bool dip = wanted.type != applied.type;
-    applied.driveDb = wanted.driveDb;
-    applied.bias = wanted.bias;
-    applied.calibrationDb = wanted.calibrationDb;
-    applySettings();
-
-    retarget (wet, wantedOn && ! dip ? 1.0 : 0.0, fadeSamples);
-    updateActive (wet);
-}
-
-void TubeSection::applySettings() noexcept
-{
-    // The stage of the other kind keeps its last settings until it is chosen again
-    if (isPowerTube (applied.type))
-        power.setSettings (applied);
-    else
-        stage.setSettings (applied);
-}
-
-void TubeSection::process (float* const* data, int numChannels, int numSamples) noexcept
-{
-    numChannels = std::min (numChannels, numCh);
-
-    for (int pos = 0; pos < numSamples; pos += maxBlock)
-    {
-        const int n = std::min (maxBlock, numSamples - pos);
-        float* chunk[2] = { data[0] + pos, data[numChannels > 1 ? 1 : 0] + pos };
-        updateTargets();
-
-        // The meter reads the signal at the grid (after the pre-emphasis): a sine with peak swing equal
-        // to the bias is 0 VU.
-        const double vuScale = wantedOn ? 1.4142135623730951 * TubeStage::gridSwingPerUnit (applied.driveDb)
-                                              * dbToGain (-applied.calibrationDb)
-                                        : 0.0;
-
-        processOversampled (chunk, numChannels, n, [this] (float* const* os, int channels, int m)
-        {
-            for (int i = 0; i < m; ++i)
-                wetRamp[(size_t) i] = (float) wet.next();
-
-            // The tube is skipped while it is silent and starts from rest when it comes back
-            const bool now = wetRamp[0] > 0.0f || wetRamp[(size_t) m - 1] > 0.0f;
-            const bool powerTube = isPowerTube (applied.type);
-
-            if (now && ! running)
-            {
-                if (powerTube)
-                    power.reset();
-                else
-                    stage.reset();
-            }
-
-            running = now;
-            const bool fromPower = running && powerTube;
-
-            if (fromPower)
-            {
-                float* out[2] = { powerOut[0].data(), powerOut[1].data() };
-                power.process (os, out, channels, m);
-            }
-            else if (running)
-            {
-                stage.process (os, channels, m, wetRamp.data());
-            }
-
-            // Everything passes the delay line. The output tubes' output is already as late, and fades
-            // against what comes out of the line: their input, delayed.
-            constexpr int length = PowerStage::delaySamples;
-            int p = alignPos;
-
-            for (int c = 0; c < channels; ++c)
-            {
-                auto& line = align[(size_t) c];
-                p = alignPos;
-
-                for (int i = 0; i < m; ++i)
-                {
-                    const float delayed = line[(size_t) p];
-                    line[(size_t) p] = os[c][i];
-
-                    if (++p == length)
-                        p = 0;
-
-                    os[c][i] = fromPower ? (float) (delayed + wetRamp[(size_t) i] * ((double) powerOut[(size_t) c][(size_t) i] - delayed))
-                                         : delayed;
-                }
-            }
-
-            alignPos = p;
-        },
-        [this, vuScale] (const float* const* atGrid, int channels, int m) { vu.add (atGrid, channels, m, vuScale); });
-    }
-}
-
-//==============================================================================
 void TapeSection::prepare (double sampleRate, int maxBlockSize, int numChannels)
 {
     const double rate = prepareOversampling (sampleRate, maxBlockSize, numChannels);
@@ -259,14 +122,22 @@ void TapeSection::setSettings (bool on, const TapeSettings& s) noexcept
 
 void TapeSection::updateTargets() noexcept
 {
-    // A new speed is threaded while the section is silent
-    if (wanted.speed != applied.speed && silent (wet))
-        applied.speed = wanted.speed;
+    // A new tape, deck or number of generations is put in while the section is silent
+    auto structure = [] (const TapeSettings& s) { return std::make_tuple (s.type, s.deck, s.generations); };
 
-    const bool dip = wanted.speed != applied.speed;
-    const auto speed = applied.speed;
+    if (structure (wanted) != structure (applied) && silent (wet))
+    {
+        applied.type = wanted.type;
+        applied.deck = wanted.deck;
+        applied.generations = wanted.generations;
+    }
+
+    const bool dip = structure (wanted) != structure (applied);
+    const auto kept = applied;
     applied = wanted;
-    applied.speed = speed;
+    applied.type = kept.type;
+    applied.deck = kept.deck;
+    applied.generations = kept.generations;
     stage.setSettings (applied);
 
     retarget (wet, wantedOn && ! dip ? 1.0 : 0.0, fadeSamples);
@@ -283,6 +154,9 @@ void TapeSection::process (float* const* data, int numChannels, int numSamples) 
         float* chunk[2] = { data[0] + pos, data[numChannels > 1 ? 1 : 0] + pos };
         updateTargets();
 
+        // The record level: a sine at the calibrated level reads 0 dB at REC LEVEL 0 dB
+        const double meterGain = wantedOn ? dbToGain (applied.driveDb - applied.calibrationDb - alignmentRmsDbfs) : 0.0;
+
         processOversampled (chunk, numChannels, n, [this] (float* const* os, int channels, int m)
         {
             for (int i = 0; i < m; ++i)
@@ -291,7 +165,7 @@ void TapeSection::process (float* const* data, int numChannels, int numSamples) 
             // The wow/flutter delay always runs, so the latency stays the same when the tape is off
             stage.process (os, channels, m, wetRamp.data());
         },
-        [] (const float* const*, int, int) {});
+        [this, meterGain] (const float* const* toTape, int channels, int m) { recordLevel.add (toTape, channels, m, meterGain); });
     }
 }
 } // namespace slitage::dsp

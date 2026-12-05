@@ -2,9 +2,7 @@
 
 #include "Emphasis.h"
 #include "Metering.h"
-#include "PowerTube.h"
 #include "TapeModel.h"
-#include "TubeModel.h"
 
 #include <juce_dsp/juce_dsp.h>
 
@@ -12,21 +10,18 @@
 
 namespace slitage::dsp
 {
-/** What the tube and the tape section share: the stage runs oversampled (4x at 44.1/48 kHz, 2x at
-    88.2/96 kHz, none above) between linear-phase half-band filters with an integer latency, and the
-    input is kept, delayed by exactly the section's latency.
+/** A non-linear stage run oversampled (4x at 44.1/48 kHz, 2x at 88.2/96 kHz, none above) between
+    linear-phase half-band filters with an integer latency, with the input kept, delayed by exactly the
+    section's latency.
 
     - The section's latency does not change when it is switched on or off. It changes only with the
       latency mode (the tape's wow/flutter delay), which the engine switches while it is muted.
-    - Switching the section on or off fades it over 10 ms. A structural change (tube type, tape speed)
-      fades it out, changes, and fades it back in, like a relay with a soft mute.
+    - Switching the section on or off fades it over 10 ms. A structural change (tape type, deck,
+      generations) fades it out, changes, and fades it back in, like a relay with a soft mute.
     - When the section is off, the output is the delayed input (bit-exact), so the oversampling
       filters leave no trace either.
     - The emphasis sits around the stage at the base rate: pre-emphasis before the oversampling, the
-      exact de-emphasis after it, matched to the latency in between (see Emphasis).
-
-    Each section has its own oversampling, so the two can sit anywhere in the chain, also with the
-    codec between them. */
+      exact de-emphasis after it, matched to the latency in between (see Emphasis). */
 class OversampledSection
 {
 public:
@@ -34,7 +29,7 @@ public:
     int getLatencySamples() const noexcept       { return latency; }
     int getOversamplingFactor() const noexcept   { return factor; }
 
-    /** The emphasis around the stage (the same for the tube and the tape). */
+    /** The emphasis around the stage. */
     void setEmphasis (const EmphasisSettings& s) noexcept   { emphasis.setSettings (s); }
     bool isEmphasisActive() const noexcept                  { return emphasis.isActive(); }
 
@@ -112,45 +107,8 @@ protected:
 };
 
 //==============================================================================
-/** The tube as a section of the chain: a triode stage or a push-pull pair of output tubes, by the tube
-    type. Its VU meter reads the drive at the grid.
-
-    The output tubes take PowerStage::delaySamples at the oversampled rate (their own oversampling);
-    the triodes, and the input while the tube is skipped, pass a delay line just as long, so the
-    latency does not depend on the tube type. The same line keeps the input for the output tubes'
-    wet/dry fade, so nothing jumps when the stage starts or stops. */
-class TubeSection : public OversampledSection
-{
-public:
-    void prepare (double sampleRate, int maxBlockSize, int numChannels);
-    void reset();
-
-    void setSettings (bool on, const TubeSettings&) noexcept;
-    void process (float* const* data, int numChannels, int numSamples) noexcept;
-
-    /** The settings the stage runs with (the type changes only while the section is silent). */
-    const TubeSettings& getApplied() const noexcept   { return applied; }
-
-    TubeStage stage;    // the preamp triodes
-    PowerStage power;   // the output tubes
-
-    /** Grid level: 0 VU = a sine whose peaks just reach the grid-current point at the nominal bias. */
-    VuTap vu;
-
-private:
-    void updateTargets() noexcept;
-    void applySettings() noexcept;
-
-    bool wantedOn = true;
-    TubeSettings wanted, applied;
-    Ramp wet;
-    bool running = false;
-    std::array<std::vector<float>, 2> align, powerOut;   // the delay line (oversampled rate), the output tubes' output
-    int alignPos = 0;
-};
-
-//==============================================================================
-/** The tape machine as a section of the chain. */
+/** The cassette as a section of the chain. Its record level meter reads the signal that goes to the
+    tape (after the emphasis, before the record equalisation): 0 dB is the reference level, 200 nWb/m. */
 class TapeSection : public OversampledSection
 {
 public:
@@ -159,6 +117,9 @@ public:
 
     void setSettings (bool on, const TapeSettings&) noexcept;
     void process (float* const* data, int numChannels, int numSamples) noexcept;
+
+    /** The record level: a sine at the reference level reads 1, on average and in its peaks. */
+    VuTap recordLevel;
 
     /** Low latency: a short wow/flutter delay (see TapeStage::setLowLatency). Can be called before
         prepare(); after it, the delays are cleared, so the caller mutes first. */

@@ -50,17 +50,18 @@ public:
     /** The latency reported to the host, in milliseconds. */
     double getCurrentLatencyMs() const noexcept;
 
-    /** Low latency, for recording and monitoring through the tube and the tape: the codec is taken out
-        of the chain and the tape's wow/flutter delay is shortened (see dsp::EngineParams). It changes
-        the latency, so it is not a parameter: it is set from the window and stored with the session,
-        not with presets, A/B or undo. Message thread. */
+    /** Low latency, for recording and monitoring through the cassette: the codec is taken out of the
+        chain and the cassette's wow/flutter delay is shortened (see dsp::EngineParams). It changes the
+        latency, so it is not a parameter: it is set from the window and stored with the session, not
+        with presets, A/B or undo. Message thread. */
     void setLowLatency (bool);
     bool isLowLatency() const noexcept                      { return lowLatency.load (std::memory_order_relaxed); }
 
-    /** Calibration: the level in dBFS that the tube and the tape treat as 0 VU (see dsp::EngineParams).
-        A studio setting like the latency mode: stored with the session, not with presets, A/B or undo.
-        A new instance starts at the default kept in the user's settings file (-18 dBFS if there is none);
-        a session saved before calibration existed opens at -18 dBFS. Message thread. */
+    /** Calibration: the level in dBFS that the cassette treats as its reference level, 0 dB = 200 nWb/m
+        on the tape (see dsp::EngineParams). A studio setting like the latency mode: stored with the
+        session, not with presets, A/B or undo. A new instance starts at the default kept in the user's
+        settings file (-18 dBFS if there is none); a session saved before calibration existed opens at
+        -18 dBFS. Message thread. */
     void setCalibration (double dbfs);
     double getCalibration() const noexcept                  { return calibration.load (std::memory_order_relaxed); }
 

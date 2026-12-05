@@ -35,7 +35,9 @@ struct CodecSettings
 
 //==============================================================================
 /** What the display shows about the latest frame. Levels are band energies in dB relative to a
-    full-scale sine. */
+    full-scale sine: signalDb what came in (the lowpass's share included), decodedDb what the decoder
+    gets back (the quantised coefficients, 0 above the lowpass and in bands that were not coded),
+    maskDb the noise the band may carry, noiseDb the noise it does carry. */
 struct CodecFrameInfo
 {
     static constexpr int maxBands = 96;
@@ -43,7 +45,7 @@ struct CodecFrameInfo
     bool active = false;
     int numBands = 0;
     std::array<float, maxBands + 1> edgeHz {};
-    std::array<float, maxBands> signalDb {}, maskDb {}, noiseDb {};
+    std::array<float, maxBands> signalDb {}, decodedDb {}, maskDb {}, noiseDb {};
     std::array<uint8_t, maxBands> coded {};
     float bitsUsed = 0.0f, bitsBudget = 0.0f, offsetDb = 0.0f, bandwidthHz = 0.0f, reservoir = 0.0f;
     bool midSide = false, lost = false;

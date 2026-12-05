@@ -16,11 +16,16 @@ namespace
     using V = std::vector<std::pair<juce::String, float>>;
 
     // Choice indices
-    constexpr float ax7 = 0, at7 = 1, au7 = 2, l6 = 3, el34 = 4;
-    constexpr float ips1 = 0, ips3 = 1, ips7 = 2, ips15 = 3, ips30 = 4;
-    constexpr float blk1 = 0, blk2 = 1, blk5 = 2, blk10 = 3, blk21 = 4;
-    constexpr float tubeTapeCodec = 0, tapeTubeCodec = 1, codecTubeTape = 2, codecTapeTube = 3, tubeCodecTape = 4, tapeCodecTube = 5;
-    constexpr float gap = 0, repeat = 1;
+    constexpr float typeI = 0, typeII = 1, typeIV = 2;
+    constexpr float studio = 0, home = 1, portable = 2;
+    constexpr float blk10 = 3;
+    constexpr float codecFirst = 1;
+    constexpr float repeat = 1;
+
+    // The hiss of each tape, from the middle of its measured signal-to-noise ratios (dB(A) re the
+    // reference level, without noise reduction): Type I 54 - 60, Type II 60 - 63 (and its 70 us replay
+    // equalisation), Type IV 63 - 66. -72 dBFS is a ferric tape, the default.
+    constexpr float hissII = -76, hissIV = -79;
 }
 
 const std::vector<PresetManager::Factory>& PresetManager::factoryPresets()
@@ -28,100 +33,111 @@ const std::vector<PresetManager::Factory>& PresetManager::factoryPresets()
     using namespace params;
     static const std::vector<Factory> list
     {
-        // ---- Starting points: one section at a time, gentle settings
-        { "Default", "Starting Points", {}, "Tube, tape and codec together, all gently." },
-        { "Tube Only", "Starting Points", V { { tapeOn, 0 }, { codecOn, 0 }, { tubeDrive, 8 } },
-          "One 12AX7 stage at +8 dB: mostly second harmonic, softer peaks." },
-        { "Tape Only", "Starting Points", V { { tubeOn, 0 }, { codecOn, 0 }, { tapeDrive, 4 } },
-          "15 ips, 4 dB over the operating level: soft compression of peaks, a small head bump." },
-        { "Codec Only", "Starting Points", V { { tubeOn, 0 }, { tapeOn, 0 }, { bitrate, 128 } },
-          "Perceptual coding at 128 kbit/s with long blocks." },
+        // ---- Starting points
+        { "Default", "Starting Points", {}, "Ferric tape on a home deck, then a 128 kbit/s codec." },
+        { "Cassette Only", "Starting Points", V { { codecOn, 0 } },
+          "Ferric tape on a home deck: 30 Hz - 15 kHz and 0.06 % wow and flutter." },
+        { "Codec Only", "Starting Points", V { { tapeOn, 0 } },
+          "Perceptual coding at 128 kbit/s: long blocks and a 17 kHz bandwidth." },
+
+        // ---- The cassette: tapes, decks, copies and faults
+        { "Chrome on a Studio Deck", "Cassette", V { { codecOn, 0 }, { tapeType, typeII }, { tapeDeck, studio }, { tapeNoise, hissII } },
+          "Type II tape on a three-head deck: 20 Hz - 20 kHz and 0.035 % wow and flutter." },
+        { "Ferric Pushed", "Cassette", V { { codecOn, 0 }, { tapeDrive, 6 } },
+          "Ferric tape 6 dB over the reference, past its 3 % distortion point at +4.6 dB." },
+        { "Metal Headroom", "Cassette", V { { codecOn, 0 }, { tapeType, typeIV }, { tapeDeck, studio }, { tapeDrive, 8 }, { tapeNoise, hissIV } },
+          "Metal tape 8 dB over the reference, still below its 3 % distortion point at +9.7 dB." },
+        { "Portable Player", "Cassette", V { { codecOn, 0 }, { tapeDeck, portable } },
+          "A personal player: 40 Hz - 11 kHz and 0.3 % wow and flutter." },
+        { "Third Generation", "Cassette", V { { codecOn, 0 }, { tapeGeneration, 2 } },
+          "Copied twice on a home deck: about 9 dB less at 15 kHz and 3.5 dB more hiss." },
+        { "Head Out of Line", "Cassette", V { { codecOn, 0 }, { tapeAzimuth, 12 } },
+          "The replay head turned 12 arcmin: about 3 dB less at 10 kHz, a notch near 7.6 kHz in mono." },
+        { "Worn Tape", "Cassette", V { { codecOn, 0 }, { tapeWear, 60 } },
+          "A worn tape: the treble dulls and short dropouts come and go." },
 
         // ---- Drums
-        { "Drum Bus Tape", "Drums", V { { codecOn, 0 }, { tubeType, au7 }, { tubeDrive, 6 }, { tapeDrive, 6 }, { mix, 70 } },
-          "Tape compression on the transients, blended at 70 %." },
-        { "Snare and Toms", "Drums", V { { codecOn, 0 }, { tubeDrive, 16 }, { tapeDrive, 8 } },
-          "The hits push the tube into grid current; the tape rounds what is left." },
-        { "Room Mics Crushed", "Drums", V { { codecOn, 0 }, { tubeDrive, 26 }, { tubeBias, -20 }, { tapeSpeed, ips7 }, { tapeDrive, 10 } },
-          "Heavy saturation for room mics: the hits flatten and the room comes forward." },
-        { "Dusty Break", "Drums", V { { tubeDrive, 10 }, { tapeSpeed, ips3 }, { tapeDrive, 6 }, { tapeWow, 12 }, { tapeFlutter, 20 },
-                                      { tapeNoise, -66 }, { bitrate, 96 } },
-          "3 3/4 ips tape and a 96 kbit/s codec: a sampled break." },
+        // Blends use the studio deck: the speed variations of the others against the original comb
+        { "Drum Bus Cassette", "Drums", V { { codecOn, 0 }, { tapeType, typeII }, { tapeDeck, studio }, { tapeDrive, 6 },
+                                           { tapeNoise, hissII }, { mix, 70 } },
+          "Chrome tape 6 dB over the reference on a three-head deck, blended at 70 %." },
+        { "Drum Room Squash", "Drums", V { { codecOn, 0 }, { tapeDrive, 14 }, { tapeBias, -30 } },
+          "Ferric tape 14 dB over the reference and under-biased: the hits flatten." },
+        { "Kick Into Tape", "Drums", V { { codecOn, 0 }, { emphLow, 6 }, { emphLowFreq, 100 }, { tapeDrive, 4 } },
+          "6 dB more low end into the tape and 6 dB less after it: the kick saturates first." },
+        { "Dusty Break", "Drums", V { { tapeDeck, portable }, { tapeDrive, 6 }, { tapeWear, 30 }, { tapeNoise, -66 }, { bitrate, 96 } },
+          "A worn cassette on a personal player, then a 96 kbit/s file: a sampled break." },
 
         // ---- Bass
-        { "Bass Weight", "Bass", V { { codecOn, 0 }, { tubeType, au7 }, { tubeDrive, 10 }, { tapeSpeed, ips15 }, { tapeDrive, 5 } },
-          "The 15 ips head bump around 50 Hz and harmonics that carry the bass on small speakers." },
-        { "Bass Grit", "Bass", V { { tapeOn, 0 }, { codecOn, 0 }, { tubeDrive, 22 }, { tubeBias, -30 }, { mix, 60 } },
-          "A cold, driven tube blended at 60 %: upper harmonics for definition, the low end intact." },
-        { "Bass Power Amp", "Bass", V { { tapeOn, 0 }, { codecOn, 0 }, { tubeType, l6 }, { tubeDrive, 18 } },
-          "A 6L6GC output stage: mild second harmonic at 0 VU; louder notes reach full power and compress." },
+        { "Bass Cassette", "Bass", V { { codecOn, 0 }, { tapeType, typeII }, { tapeDrive, 4 }, { tapeNoise, hissII } },
+          "Chrome tape 4 dB over the reference: the head bump around 70 Hz and rounded peaks." },
+        { "Bass Grit Blend", "Bass", V { { codecOn, 0 }, { tapeDeck, studio }, { tapeDrive, 16 }, { tapeBias, -40 }, { mix, 50 } },
+          "Ferric tape 16 dB over the reference and under-biased, blended at 50 %." },
 
         // ---- Vocals
-        { "Vocal Warmth", "Vocals", V { { codecOn, 0 }, { tubeType, at7 }, { tubeDrive, 8 }, { tapeSpeed, ips30 }, { tapeDrive, 2 } },
-          "Low-order harmonics and the gentle top of 30 ips tape." },
-        { "Vocal Density", "Vocals", V { { codecOn, 0 }, { tubeType, at7 }, { tubeDrive, 12 }, { tapeDrive, 7 }, { tapeBias, -10 } },
-          "Tape compression of the peaks, slightly under-biased: a denser, steadier voice." },
+        { "Vocal Chrome", "Vocals", V { { codecOn, 0 }, { tapeType, typeII }, { tapeDeck, studio }, { tapeDrive, 3 }, { tapeNoise, hissII } },
+          "Chrome tape 3 dB over the reference on a three-head deck: softer peaks, little hiss." },
+        { "Sibilance Into Tape", "Vocals", V { { codecOn, 0 }, { tapeType, typeII }, { tapeDeck, studio }, { emphHigh, 6 }, { emphHighFreq, 4000 },
+                                             { tapeDrive, 2 }, { tapeNoise, hissII } },
+          "6 dB more treble into the tape and 6 dB less after it: the sibilants saturate first." },
+        { "Answering Machine", "Vocals", V { { codecOn, 0 }, { tapeDeck, portable }, { tapeDrive, 8 }, { tapeWear, 20 }, { tapeNoise, -62 } },
+          "A personal player recorded 8 dB hot: 40 Hz - 11 kHz, hiss and wow." },
 
         // ---- Keys and guitars
-        { "Electric Piano 7.5 ips", "Keys and Guitars", V { { codecOn, 0 }, { tubeType, at7 }, { tubeDrive, 8 }, { tapeSpeed, ips7 },
-                                                            { tapeDrive, 5 }, { tapeWow, 8 }, { tapeFlutter, 12 } },
-          "7 1/2 ips with a trace of wow: the slow movement of an older recording." },
-        { "Pad Drift", "Keys and Guitars", V { { tubeOn, 0 }, { codecOn, 0 }, { tapeSpeed, ips3 }, { tapeDrive, 2 }, { tapeWow, 35 },
-                                               { tapeFlutter, 10 } },
+        { "Electric Piano Wobble", "Keys and Guitars", V { { codecOn, 0 }, { tapeWow, 20 }, { tapeFlutter, 10 } },
+          "A slow wobble on top of the home deck's own speed variations." },
+        { "Pad Drift", "Keys and Guitars", V { { codecOn, 0 }, { tapeType, typeII }, { tapeWow, 40 }, { tapeFlutter, 5 }, { tapeNoise, hissII } },
           "Slow pitch drift for pads and sustained chords." },
-        { "Guitar Push", "Keys and Guitars", V { { codecOn, 0 }, { tubeDrive, 20 }, { tubeBias, 20 }, { tapeDrive, 4 } },
-          "A hot-biased 12AX7 at the edge of grid current: soft limiting for clean and crunch parts." },
-        { "Power Amp Crunch", "Keys and Guitars", V { { tapeOn, 0 }, { codecOn, 0 }, { tubeType, el34 }, { tubeDrive, 24 } },
-          "An EL34 pair driven past full power: odd harmonics, and the loudest chords compress hard." },
+        { "Clean Guitar Tape", "Keys and Guitars", V { { codecOn, 0 }, { tapeType, typeII }, { tapeDrive, 5 }, { tapeFlutter, 8 },
+                                                       { tapeNoise, hissII } },
+          "Chrome tape 5 dB over the reference with a little flutter, for clean parts." },
 
         // ---- Mix bus and master
-        { "Mix Bus Glue", "Mix Bus and Master", V { { codecOn, 0 }, { tubeType, au7 }, { tubeDrive, 4 }, { tapeDrive, 4 }, { tapeWow, 3 },
-                                                    { tapeFlutter, 5 } },
-          "Tube and tape at moderate levels: density without obvious distortion." },
-        { "Mix Bus Output Stage", "Mix Bus and Master", V { { tapeOn, 0 }, { codecOn, 0 }, { tubeType, l6 }, { tubeDrive, 12 } },
-          "A 6L6GC output stage below full power: second harmonic at 0 VU, odd ones only on the peaks." },
-        { "Mix Bus 15 ips", "Mix Bus and Master", V { { tubeOn, 0 }, { codecOn, 0 }, { tapeDrive, 2 }, { tapeFlutter, 6 } },
-          "A 15 ips machine at a conservative level: a tighter low end and rounded peaks." },
-        { "Master Tape 30 ips", "Mix Bus and Master", V { { tubeOn, 0 }, { codecOn, 0 }, { tapeSpeed, ips30 }, { tapeDrive, 3 }, { tapeBias, 20 } },
-          "Wide bandwidth and low distortion: the cleanest machine, slightly over-biased." },
+        { "Mix Bus Chrome", "Mix Bus and Master", V { { codecOn, 0 }, { tapeType, typeII }, { tapeDeck, studio }, { tapeDrive, 2 },
+                                                      { tapeNoise, -80 } },
+          "Chrome tape on a three-head deck at a moderate level, with little hiss." },
+        { "Master to Metal", "Mix Bus and Master", V { { codecOn, 0 }, { tapeType, typeIV }, { tapeDeck, studio }, { tapeDrive, 4 },
+                                                       { tapeNoise, -82 } },
+          "Metal tape on a three-head deck: the most headroom of the three types." },
 
         // ---- Lo-fi and texture
-        { "Worn Cassette", "Lo-Fi and Texture", V { { codecOn, 0 }, { tubeDrive, 8 }, { tapeSpeed, ips1 }, { tapeDrive, 6 }, { tapeBias, -30 },
-                                                    { tapeWow, 25 }, { tapeFlutter, 30 }, { tapeNoise, -62 } },
-          "Cassette speed, a little under-biased: dull treble, warble, hiss." },
-        { "MP3 Dubbed to Cassette", "Lo-Fi and Texture", V { { chain, codecTapeTube }, { tubeDrive, 8 }, { tapeSpeed, ips1 }, { tapeDrive, 4 },
-                                                             { tapeWow, 15 }, { tapeFlutter, 20 }, { tapeNoise, -64 }, { bitrate, 48 } },
-          "A 48 kbit/s file dubbed to cassette: the tape softens the codec's artifacts." },
-        { "Old MP3", "Lo-Fi and Texture", V { { tubeOn, 0 }, { tapeOn, 0 }, { bitrate, 96 } },
-          "96 kbit/s: the lowpass at about 15 kHz and a slightly 'swirly' treble." },
-        { "Internet Radio 2003", "Lo-Fi and Texture", V { { tubeDrive, 3 }, { tapeOn, 0 }, { bitrate, 48 } },
+        { "Worn Cassette", "Lo-Fi and Texture", V { { codecOn, 0 }, { tapeDeck, portable }, { tapeDrive, 6 }, { tapeBias, -30 }, { tapeWow, 25 },
+                                                    { tapeFlutter, 30 }, { tapeWear, 50 }, { tapeNoise, -62 } },
+          "A worn ferric tape on a personal player: dull treble, warble and hiss." },
+        { "MP3 Dubbed to Cassette", "Lo-Fi and Texture", V { { chain, codecFirst }, { bitrate, 48 }, { tapeDrive, 4 }, { tapeWow, 15 },
+                                                             { tapeFlutter, 20 }, { tapeNoise, -64 } },
+          "A 48 kbit/s file, 7.5 kHz wide, dubbed to a ferric cassette." },
+        { "Old MP3", "Lo-Fi and Texture", V { { tapeOn, 0 }, { bitrate, 96 } },
+          "96 kbit/s: a 15 kHz bandwidth and a slightly swirly treble." },
+        { "Internet Radio 2003", "Lo-Fi and Texture", V { { tapeOn, 0 }, { bitrate, 48 } },
           "48 kbit/s stream: 7.5 kHz bandwidth, watery cymbals." },
-        { "Tape Warble", "Lo-Fi and Texture", V { { tubeOn, 0 }, { codecOn, 0 }, { tapeSpeed, ips7 }, { tapeDrive, 4 }, { tapeWow, 60 },
-                                                  { tapeFlutter, 40 } },
+        { "Tape Warble", "Lo-Fi and Texture", V { { codecOn, 0 }, { tapeDeck, portable }, { tapeWow, 60 }, { tapeFlutter, 40 } },
           "Strong speed variations: the pitch drifts slowly and roughens quickly." },
-        { "Crushed Tube", "Lo-Fi and Texture", V { { codecOn, 0 }, { tubeDrive, 30 }, { tubeBias, -60 }, { tapeDrive, 6 } },
-          "A cold, overdriven tube: one side clips hard, dense with harmonics." },
-        { "Cold Output Stage", "Lo-Fi and Texture", V { { tapeOn, 0 }, { codecOn, 0 }, { tubeType, l6 }, { tubeDrive, 12 }, { tubeBias, -100 } },
-          "Output tubes biased cold: the gain rises with the level, and the third harmonic is strong." },
-        // No wow in a parallel blend: a moving delay against the original combs like a flanger
-        { "Lo-Fi Parallel", "Lo-Fi and Texture", V { { tubeDrive, 18 }, { tapeSpeed, ips3 }, { tapeDrive, 8 }, { bitrate, 24 }, { mix, 35 } },
-          "Everything at once, blended under the original." },
+        // Each copy is aligned for a clean tone, but takes the last one's rounded peaks: after five passes the
+        // reference tone is 0.2 dB louder, which the output takes back
+        { "Fifth Generation", "Lo-Fi and Texture", V { { codecOn, 0 }, { tapeGeneration, 4 }, { tapeWear, 20 }, { output, -0.2f } },
+          "Copied four times on a home deck: each copy takes treble and adds hiss and wow." },
+        { "Lo-Fi Parallel", "Lo-Fi and Texture", V { { tapeDeck, studio }, { tapeDrive, 12 }, { bitrate, 24 }, { mix, 35 } },
+          "Ferric tape 12 dB hot and a 24 kbit/s codec, blended under the original." },
         // At 8 kbit/s the codec is starved: of a steady tone it keeps 7 to 10 dB less, by where the tone
         // falls in the frames, 8.3 dB on average, which the output makes up
-        { "Underwater Robot", "Lo-Fi and Texture", V { { tubeOn, 0 }, { tapeOn, 0 }, { bitrate, 8 }, { output, 8.32f } },
+        { "Underwater Robot", "Lo-Fi and Texture", V { { tapeOn, 0 }, { bitrate, 8 }, { output, 8.32f } },
           "8 kbit/s: only the strongest partials survive." },
 
         // ---- Network
-        { "Phone Call", "Network", V { { tubeType, au7 }, { tubeDrive, 14 }, { tapeOn, 0 }, { bitrate, 16 }, { block, blk10 }, { jitter, 20 } },
-          "Narrow band, distorted and smeared: a voice on a bad line." },
-        { "Video Call Dropouts", "Network", V { { tubeOn, 0 }, { tapeOn, 0 }, { bitrate, 48 }, { block, blk10 }, { packetLoss, 8 },
+        { "Phone Call", "Network", V { { tapeOn, 0 }, { bitrate, 16 }, { block, blk10 }, { jitter, 20 } },
+          "16 kbit/s, 3.7 kHz wide, short blocks and jitter: a voice on a bad line." },
+        { "Video Call Dropouts", "Network", V { { tapeOn, 0 }, { bitrate, 48 }, { block, blk10 }, { packetLoss, 8 },
                                                 { lossMode, repeat }, { jitter, 30 } },
           "Lost packets concealed by repeating the last one: the typical stutter." },
-        { "Bad Connection", "Network", V { { tubeOn, 0 }, { tapeOn, 0 }, { bitrate, 32 }, { packetLoss, 20 }, { jitter, 60 } },
+        { "Bad Connection", "Network", V { { tapeOn, 0 }, { bitrate, 32 }, { packetLoss, 20 }, { jitter, 60 } },
           "Every fifth packet lost, with gaps." },
+        { "Call Taped Off the Line", "Network", V { { chain, codecFirst }, { bitrate, 16 }, { block, blk10 }, { tapeDeck, portable },
+                                                    { tapeDrive, 6 }, { tapeNoise, -64 } },
+          "A 16 kbit/s call recorded on a personal player." },
     };
 
-    juce::ignoreUnused (ax7, ips15, blk1, blk2, blk5, blk21, tubeTapeCodec, tapeTubeCodec, codecTubeTape, tubeCodecTape, tapeCodecTube, gap, repeat);
+    juce::ignoreUnused (typeI, home);
     return list;
 }
 
@@ -145,6 +161,26 @@ PresetManager::~PresetManager()
 bool PresetManager::isPresetParameter (const juce::String& paramID)
 {
     return paramID != params::bypass;
+}
+
+void PresetManager::upgradeFromVersion1 (juce::ValueTree& values)
+{
+    const juce::StringArray removed { "tube_on", "tube_type", "tube_drive", "tube_bias", "tape_speed" };
+
+    for (int i = values.getNumChildren(); --i >= 0;)
+    {
+        auto child = values.getChild (i);
+
+        if (! child.hasType (paramTag))
+            continue;
+
+        const auto pid = child.getProperty (idAttr).toString();
+
+        if (removed.contains (pid))
+            values.removeChild (i, nullptr);
+        else if (pid == params::chain)
+            child.setProperty (valueAttr, params::chainFromVersion1 ((float) child.getProperty (valueAttr)), nullptr);
+    }
 }
 
 void PresetManager::parameterValueChanged (int, float)
@@ -247,7 +283,12 @@ bool PresetManager::loadUserPreset (const juce::File& file)
     if (xml == nullptr || ! xml->hasTagName (presetTag.toString()))
         return false;
 
-    apply (juce::ValueTree::fromXml (*xml));
+    auto values = juce::ValueTree::fromXml (*xml);
+
+    if ((int) values.getProperty ("version", 1) < 2)
+        upgradeFromVersion1 (values);
+
+    apply (values);
     const auto files = getUserPresetFiles();
     setName (file.getFileNameWithoutExtension(), (int) factoryPresets().size() + juce::jmax (0, files.indexOf (file)));
     return true;
@@ -267,7 +308,7 @@ bool PresetManager::saveUserPreset (const juce::String& rawName)
 
     auto tree = capture();
     tree.setProperty (nameAttr, name, nullptr);
-    tree.setProperty ("version", 1, nullptr);
+    tree.setProperty ("version", 2, nullptr);
 
     const auto file = folder.getChildFile (name + presetExtension);
 

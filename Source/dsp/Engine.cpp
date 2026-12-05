@@ -13,14 +13,7 @@ namespace
         }
     }
 
-    /** The tube's and the tape's settings with the calibration of the parameters filled in. */
-    TubeSettings tubeSettingsOf (const EngineParams& p) noexcept
-    {
-        auto s = p.tube;
-        s.calibrationDb = p.calibrationDbfs - alignmentRmsDbfs;
-        return s;
-    }
-
+    /** The cassette's settings with the calibration of the parameters filled in. */
     TapeSettings tapeSettingsOf (const EngineParams& p) noexcept
     {
         auto s = p.tape;
@@ -29,7 +22,7 @@ namespace
     }
 }
 
-int chainIndexOf (const std::array<Section, 3>& order) noexcept
+int chainIndexOf (const std::array<Section, 2>& order) noexcept
 {
     for (int i = 0; i < numChainOrders; ++i)
         if (chainOrders[(size_t) i] == order)
@@ -45,17 +38,12 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels)
     numCh = std::clamp (numChannels, 1, 2);
 
     appliedLowLatency = params.lowLatency;
-    tube.setSettings (params.tubeOn, tubeSettingsOf (params));
-    tube.setEmphasis (params.emphasis);
-    tube.prepare (fs, maxBlock, numCh);
     tape.setSettings (params.tapeOn, tapeSettingsOf (params));
     tape.setEmphasis (params.emphasis);
     tape.setLowLatency (appliedLowLatency);
     tape.prepare (fs, maxBlock, numCh);
     codec.setSettings (params.codec, params.codecOn);
     codec.prepare (fs, maxBlock, numCh);
-    tapeScope.prepare (fs, tape.getLatencySamples());
-    codecGonio.prepare (fs, codec.getLatencySamples());
 
     latency = getLatencySamplesFor (appliedLowLatency);
     fadeSamples = std::max (1, (int) std::lround (0.010 * fs));
@@ -77,16 +65,11 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels)
 
 void Engine::reset()
 {
-    tube.setSettings (params.tubeOn, tubeSettingsOf (params));
-    tube.setEmphasis (params.emphasis);
-    tube.reset();
     tape.setSettings (params.tapeOn, tapeSettingsOf (params));
     tape.setEmphasis (params.emphasis);
     tape.reset();
     codec.setSettings (params.codec, params.codecOn);
     codec.reset();
-    tapeScope.reset();
-    codecGonio.reset();
 
     appliedChain = std::clamp (params.chain, 0, numChainOrders - 1);
     gate.reset (1.0);
@@ -108,7 +91,7 @@ void Engine::reset()
 
 int Engine::getLatencySamplesFor (bool low) const noexcept
 {
-    return tube.getLatencySamples() + tape.getLatencySamplesFor (low) + (low ? 0 : codec.getLatencySamples());
+    return tape.getLatencySamplesFor (low) + (low ? 0 : codec.getLatencySamples());
 }
 
 void Engine::applyLatencyMode (bool low) noexcept
@@ -126,7 +109,6 @@ void Engine::applyLatencyMode (bool low) noexcept
         std::fill (r.begin(), r.end(), 0.0f);
 
     dryWrite = 0;
-    tapeScope.setLatency (tape.getLatencySamples());
 }
 
 void Engine::process (float* const* data, int numChannels, int numSamples) noexcept
@@ -181,8 +163,6 @@ void Engine::processChunk (float* const* data, int numChannels, int n) noexcept
         modeGate.setTarget (1.0, fadeSamples);
     }
 
-    tube.setSettings (params.tubeOn, tubeSettingsOf (params));
-    tube.setEmphasis (params.emphasis);
     tape.setSettings (params.tapeOn, tapeSettingsOf (params));
     tape.setEmphasis (params.emphasis);
     codec.setSettings (params.codec, params.codecOn);
@@ -229,28 +209,20 @@ void Engine::processChunk (float* const* data, int numChannels, int n) noexcept
         }
     }
 
-    // ---- the three sections, in the chosen order
+    // ---- the two sections, in the chosen order
     for (const auto section : chainOrders[(size_t) appliedChain])
     {
         switch (section)
         {
-            case Section::tube:
-                tube.process (data, numChannels, n);
-                break;
-
-            case Section::tape:
-                tapeScope.writeInput (data, numChannels, n);
+            case Section::cassette:
                 tape.process (data, numChannels, n);
-                tapeScope.writeOutput (data, numChannels, n);
                 break;
 
             case Section::codec:
                 if (appliedLowLatency)
                     break;   // out of the chain: a frame takes longer than this mode allows
 
-                codecGonio.writeInput (data, numChannels, n);
                 codec.process (data, numChannels, n);
-                codecGonio.writeOutput (data, numChannels, n);
                 break;
         }
     }
@@ -293,5 +265,6 @@ void Engine::processChunk (float* const* data, int numChannels, int n) noexcept
     storeMax (meters.outPeak, (float) outPeak);
     meters.inRms.store ((float) std::sqrt (inMs), std::memory_order_relaxed);
     meters.outRms.store ((float) std::sqrt (outMs), std::memory_order_relaxed);
+    meters.samples.fetch_add (n, std::memory_order_relaxed);
 }
 } // namespace slitage::dsp

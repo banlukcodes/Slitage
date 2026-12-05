@@ -4,20 +4,17 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Architectures to build")
 
-project(Slitage VERSION 1.0.0 LANGUAGES C CXX)
+project(Slitage VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_subdirectory(JUCE)
 
-# The sound engine: tube, tape and perceptual codec (no GUI code, also used by the tests)
+# The sound engine: cassette and perceptual codec (no GUI code, also used by the tests)
 set(SLITAGE_DSP_SOURCES
-    Source/dsp/TubeModel.cpp
-    Source/dsp/PowerTube.cpp
     Source/dsp/TapeModel.cpp
     Source/dsp/Codec.cpp
-    Source/dsp/Metering.cpp
     Source/dsp/Emphasis.cpp
     Source/dsp/AnalogSections.cpp
     Source/dsp/Engine.cpp)
@@ -30,7 +27,6 @@ set(SLITAGE_PLUGIN_SOURCES
     Source/PluginEditor.cpp
     Source/gui/LookAndFeel.cpp
     Source/gui/Controls.cpp
-    Source/gui/Silver.cpp
     Source/gui/Views.cpp)
 
 # The version number is only written in project() above; everything else takes it from here.
@@ -54,7 +50,7 @@ juce_add_plugin(Slitage
     PLUGIN_CODE Sltg
     FORMATS AU VST3 AAX Standalone
     PRODUCT_NAME "Slitage"
-    DESCRIPTION "Tube, tape and lossy codec texture"
+    DESCRIPTION "Cassette and codec texture"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE

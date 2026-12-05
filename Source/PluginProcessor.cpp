@@ -188,7 +188,20 @@ void SlitageAudioProcessor::setStateInformation (const void* data, int sizeInByt
         return;
 
     auto tree = juce::ValueTree::fromXml (*xml);
-    const auto extra = tree.getChildWithName (extraTag);
+    auto extra = tree.getChildWithName (extraTag);
+
+    // A session of Slitage 1.x: its signal chain had three sections, and its tube and tape speed are gone
+    if (! extra.isValid() || extra.getProperty ("version", "1.0.0").toString().getIntValue() < 2)
+    {
+        slitage::PresetManager::upgradeFromVersion1 (tree);
+
+        for (auto slot : extra)
+            if (slot.hasType ("ABSLOT") && slot.getNumChildren() > 0)
+            {
+                auto values = slot.getChild (0);
+                slitage::PresetManager::upgradeFromVersion1 (values);
+            }
+    }
 
     if (extra.isValid())
     {

@@ -15,26 +15,24 @@ inline constexpr const char* mix     = "mix";
 inline constexpr const char* bypass  = "bypass";
 inline constexpr const char* chain   = "chain";
 
-// Emphasis around the tube and the tape
+// Emphasis around the cassette
 inline constexpr const char* emphLow      = "emph_low";
 inline constexpr const char* emphLowFreq  = "emph_low_freq";
 inline constexpr const char* emphHigh     = "emph_high";
 inline constexpr const char* emphHighFreq = "emph_high_freq";
 
-// Tube
-inline constexpr const char* tubeOn    = "tube_on";
-inline constexpr const char* tubeType  = "tube_type";
-inline constexpr const char* tubeDrive = "tube_drive";
-inline constexpr const char* tubeBias  = "tube_bias";
-
-// Tape
-inline constexpr const char* tapeOn      = "tape_on";
-inline constexpr const char* tapeSpeed   = "tape_speed";
-inline constexpr const char* tapeDrive   = "tape_drive";
-inline constexpr const char* tapeBias    = "tape_bias";
-inline constexpr const char* tapeWow     = "tape_wow";
-inline constexpr const char* tapeFlutter = "tape_flutter";
-inline constexpr const char* tapeNoise   = "tape_noise";
+// Cassette (the IDs of 1.0's tape where they mean the same)
+inline constexpr const char* tapeOn         = "tape_on";
+inline constexpr const char* tapeType       = "tape_type";
+inline constexpr const char* tapeDeck       = "tape_deck";
+inline constexpr const char* tapeDrive      = "tape_drive";       // REC LEVEL
+inline constexpr const char* tapeBias       = "tape_bias";
+inline constexpr const char* tapeWow        = "tape_wow";
+inline constexpr const char* tapeFlutter    = "tape_flutter";
+inline constexpr const char* tapeWear       = "tape_wear";
+inline constexpr const char* tapeAzimuth    = "tape_azimuth";
+inline constexpr const char* tapeNoise      = "tape_noise";       // HISS
+inline constexpr const char* tapeGeneration = "tape_generation";
 
 // Codec
 inline constexpr const char* codecOn       = "codec_on";
@@ -48,17 +46,26 @@ inline constexpr const char* packetLoss    = "packet_loss";
 inline constexpr const char* lossMode      = "loss_mode";
 inline constexpr const char* removed       = "hear_removed";
 
-/** The tape noise control turns the noise off at its lowest position. */
+/** The hiss control turns the hiss off at its lowest position. */
 inline constexpr float noiseOffDb = -100.0f;
+
+/** The hiss of a new instance: a ferric tape without noise reduction (54 - 60 dB(A) below the
+    reference level in published measurements, about 57 dB(A); unweighted some 3 dB more). */
+inline constexpr float defaultHissDb = -72.0f;
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
 /** Choice lists, shared by the parameters and the GUI. */
 juce::StringArray chainChoices();
-juce::StringArray tubeTypeChoices();
-juce::StringArray tapeSpeedChoices();
+juce::StringArray tapeTypeChoices();
+juce::StringArray deckChoices();
+juce::StringArray generationChoices();
 juce::StringArray blockChoices();
 juce::StringArray lossModeChoices();
+
+/** Sessions and presets of Slitage 1.x: their Signal Chain was one of six orders of tube, tape and
+    codec. The cassette keeps its place relative to the codec. */
+float chainFromVersion1 (float oldIndex) noexcept;
 
 /** Fast, allocation-free access to the raw parameter values from the audio thread. */
 struct Pointers
@@ -77,17 +84,17 @@ struct Pointers
     std::atomic<float>* emphLowFreq = nullptr;
     std::atomic<float>* emphHigh = nullptr;
     std::atomic<float>* emphHighFreq = nullptr;
-    std::atomic<float>* tubeOn = nullptr;
-    std::atomic<float>* tubeType = nullptr;
-    std::atomic<float>* tubeDrive = nullptr;
-    std::atomic<float>* tubeBias = nullptr;
     std::atomic<float>* tapeOn = nullptr;
-    std::atomic<float>* tapeSpeed = nullptr;
+    std::atomic<float>* tapeType = nullptr;
+    std::atomic<float>* tapeDeck = nullptr;
     std::atomic<float>* tapeDrive = nullptr;
     std::atomic<float>* tapeBias = nullptr;
     std::atomic<float>* tapeWow = nullptr;
     std::atomic<float>* tapeFlutter = nullptr;
+    std::atomic<float>* tapeWear = nullptr;
+    std::atomic<float>* tapeAzimuth = nullptr;
     std::atomic<float>* tapeNoise = nullptr;
+    std::atomic<float>* tapeGeneration = nullptr;
     std::atomic<float>* codecOn = nullptr;
     std::atomic<float>* bitrate = nullptr;
     std::atomic<float>* block = nullptr;
@@ -113,4 +120,6 @@ juce::String formatHz (float hz);
 juce::String formatDb (float db, bool withSign);
 juce::String formatKbps (float kbps);
 juce::String formatPercent (float pct);
+juce::String formatArcmin (float arcmin);     // "+6′", "-2.5′"
+juce::String formatHiss (float dbfs);         // "-72 dBFS", "Off"
 } // namespace slitage::params

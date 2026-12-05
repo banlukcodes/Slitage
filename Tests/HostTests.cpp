@@ -136,14 +136,15 @@ int testInstance (juce::AudioPluginFormatManager& fm, const juce::PluginDescript
     // Parameters reachable by name, as a DAW's automation lanes show them
     bool named = true;
 
-    for (const char* n : { "Input", "Output", "Mix", "Signal Chain", "Tube Drive", "Tube Bias", "Tape Speed", "Wow", "Flutter",
-                           "Bitrate", "Block Size", "Packet Loss", "Jitter", "Hear Removed" })
+    for (const char* n : { "Input", "Output", "Mix", "Signal Chain", "Cassette On", "Tape Type", "Deck", "Rec Level", "Bias", "Wow",
+                           "Flutter", "Wear", "Azimuth", "Hiss", "Generation", "Codec On", "Bitrate", "Block Size", "Packet Loss",
+                           "Jitter", "Hear Removed" })
         named &= findParameter (*plugin, n) != nullptr;
 
     check (named, desc.pluginFormatName + ": parameters carry their names");
 
     // State round trip through the host interface
-    if (auto* drive = findParameter (*plugin, "Tube Drive"))
+    if (auto* drive = findParameter (*plugin, "Rec Level"))
         drive->setValue (0.8f);
 
     juce::MemoryBlock state;

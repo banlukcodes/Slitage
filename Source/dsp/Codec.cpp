@@ -697,21 +697,27 @@ void CodecCore::processFrame() noexcept
 
         for (int b = 0; b < info.numBands; ++b)
         {
-            double e = 0.0, t = 0.0, nz = 0.0;
+            double e = 0.0, t = 0.0, nz = 0.0, dq = 0.0;
             bool coded = false;
 
             for (int c = 0; c < numCh; ++c)
             {
-                e += ch[(size_t) c].bandEnergy[(size_t) b];
-                t += ch[(size_t) c].bandAllowed[(size_t) b];
-                nz += ch[(size_t) c].bandNoise[(size_t) b];
-                coded = coded || ch[(size_t) c].bandCoded[(size_t) b] != 0;
+                const auto& s = ch[(size_t) c];
+                e += s.bandEnergy[(size_t) b];
+                t += s.bandAllowed[(size_t) b];
+                nz += s.bandNoise[(size_t) b];
+                coded = coded || s.bandCoded[(size_t) b] != 0;
+
+                // What the decoder gets (mid/side or left/right: the sum of the energies is the same)
+                for (int k = L.bandStart[(size_t) b]; k < L.bandStart[(size_t) b + 1]; ++k)
+                    dq += s.Xq[(size_t) k] * s.Xq[(size_t) k];
             }
 
             info.edgeHz[(size_t) b] = (float) (L.bandStart[(size_t) b] * fs / N);
             // The signal as it came in: what is coded plus what the lowpass removed (the sum of the
             // channel energies is the same for left/right and mid/side, so the two can be added)
             info.signalDb[(size_t) b] = (float) powerToDb (2.0 * (e + removedEnergy[(size_t) b]) / numCh / ref, -150.0);
+            info.decodedDb[(size_t) b] = (float) powerToDb (2.0 * dq / numCh / ref, -150.0);
             info.maskDb[(size_t) b] = (float) powerToDb (2.0 * t / numCh / ref, -150.0);
             info.noiseDb[(size_t) b] = (float) powerToDb (2.0 * nz / numCh / ref, -150.0);
             info.coded[(size_t) b] = coded ? 1 : 0;

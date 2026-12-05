@@ -7,21 +7,19 @@
 
 #include <array>
 #include <functional>
-#include <vector>
 
 class SlitageAudioProcessor;
 
 namespace slitage::ui
 {
 /** Moves value towards target with time constant tau (seconds). Every moving part of the displays
-    goes through this or through the physics of a VU needle, so nothing jumps, blinks or shakes. */
+    goes through this or through the ballistics of a meter, so nothing jumps, blinks or shakes. */
 inline float approach (float value, float target, float dt, float tau) noexcept
 {
     return value + (target - value) * (1.0f - std::exp (-dt / juce::jmax (1.0e-4f, tau)));
 }
 
-/** Something drawn once into an image at the resolution of the screen and reused every frame: the face
-    of a meter, the graticule of the scope. */
+/** Something drawn once into an image at the resolution of the screen and reused every frame. */
 class CachedLayer
 {
 public:
@@ -37,167 +35,114 @@ private:
     float step = 0.0f;
 };
 
-/** A display set into a section's plate. It paints the plate behind itself, so it can be opaque and the
-    window does not repaint behind it every frame. */
-class PlateDisplay : public juce::Component,
-                     public juce::SettableTooltipClient
-{
-public:
-    PlateDisplay()   { setOpaque (true); }
-
-    /** Paints the plate the display is set into, in the parent's coordinates. */
-    std::function<void (juce::Graphics&)> paintPlate;
-
-protected:
-    void fillPlate (juce::Graphics&) const;
-};
-
 //==============================================================================
-/** The tube's VU meter (IEC 60268-17): the level at the grid. 0 VU is a sine whose peaks just reach the
-    grid-current point at the tube's nominal bias, where the stage begins to compress.
+/** The cassette's display: a compact cassette whose hubs turn while audio plays, the record level of
+    each channel, and the tape's and the deck's data.
 
-    The needle is a second-order system (300 ms to 99 %, 1.25 % overshoot) moved at the frame rate by
-    the mean rectified signal since the last frame. With stereo it reads the louder channel.
-
-    Drawn as an instrument: an enamel dial behind glass in a frame of the plates' silver, a mirror along
-    the scale (the needle is read where it covers its reflection, which takes out the parallax) and a
-    needle of blued steel under a silver washer. */
-class VuMeterView : public PlateDisplay
+    - The hubs turn at the speed the tape runs over the head, 4.76 cm/s: the fuller pack slower than
+      the emptier one (constant angular speeds, about 2.2 and 3.3 rad/s at the packs drawn). They start
+      and stop over a fraction of a second, like a capstan motor, and stand still when no audio comes in.
+    - The label names the tape (its type, position and replay equalisation) and the pack is the colour
+      of its coating.
+    - The record level is the signal going to the tape, 0 dB = the reference level (200 nWb/m at the
+      calibration), averaged as a VU meter averages it (99 % of a step in 300 ms, without overshoot), and
+      a peak marker that holds for a second. A mark
+      on the scale shows the tape's MOL, where the 3rd harmonic of 400 Hz reaches 3 %. */
+class CassetteView : public juce::Component,
+                     public juce::TooltipClient
 {
 public:
-    explicit VuMeterView (SlitageAudioProcessor&);
+    explicit CassetteView (SlitageAudioProcessor&);
 
     void advance (float dt);
     void paint (juce::Graphics&) override;
-    void resized() override   { face.invalidate(); }
+    void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
 
-    /** The needle's deflection (1 = 0 VU). */
-    double getDeflection() const noexcept   { return needle.deflection(); }
+    /** How fast the hubs turn, as a share of the play speed (1 = playing). */
+    float getSpeed() const noexcept                 { return speed; }
 
-    struct Geometry
+    /** The record level shown, dB re the reference level. */
+    float getLevelDb (int channel) const noexcept   { return levelDb[(size_t) juce::jlimit (0, 1, channel)]; }
+
+    // Where things are, in the view's coordinates
+    static constexpr float cassetteX = 22.0f, cassetteY = 6.0f, cassetteW = 296.0f, cassetteH = 188.0f;
+    static constexpr float meterX = 330.0f, meterY = 20.0f, meterW = 190.0f, meterMinDb = -20.0f, meterMaxDb = 8.0f;
+
+private:
+    void paintCassetteUnder (juce::Graphics&) const;   // the shell, the packs, the tape, the label
+    void paintCassetteOver (juce::Graphics&) const;    // the gloss and the frame over the hubs
+    void paintHub (juce::Graphics&, juce::Point<float> centre, float angle) const;
+    float meterX0() const noexcept   { return meterX + 16.0f; }
+    float dbToX (float db) const noexcept;
+
+    SlitageAudioProcessor& proc;
+    CachedLayer under, over;
+    int shownType = -1, shownDeck = -1;
+    bool shownOn = true;
+
+    float speed = 0.0f, sinceAudio = 10.0f;
+    float angleLeft = 0.0f, angleRight = 0.0f;
+    int64_t lastSamples = -1;
+
+    std::array<float, 2> levelLin {};
+    std::array<float, 2> levelDb { { -60.0f, -60.0f } }, peakDb { { -60.0f, -60.0f } }, holdTime {};
+    juce::Point<float> mouse;
+};
+
+//==============================================================================
+/** The codec's display: the spectrum of each frame on a logarithmic axis, 25 Hz - 20 kHz.
+
+    - Outlined white bars: the signal as it comes in. Blue bars: what the decoder gets back (the
+      quantised coefficients). A white bar with no blue in it is a band the codec left out.
+    - Above the codec's lowpass the band is hatched: nothing of it is sent.
+    - The bars rise in about 60 ms and fall in about 300 ms, so the picture moves calmly.
+    - The bit rate, the stereo coding and the block length are written above; the quality bars show
+      the share of lost packets set, so they never flicker. */
+class SpectrumView : public juce::Component,
+                     public juce::TooltipClient
+{
+public:
+    explicit SpectrumView (SlitageAudioProcessor&);
+
+    void advance (float dt);
+    void paint (juce::Graphics&) override;
+    void resized() override   { grid.invalidate(); }
+    juce::String getTooltip() override;
+
+    static constexpr int numBars = 46;
+    static constexpr float minHz = 25.0f, maxHz = 20000.0f, floorDb = -72.0f, topDb = -6.0f;
+
+    /** The level a bar shows, dB re a full-scale sine: what came in, or what the decoder got back. */
+    float getShownDb (int bar, bool decoded) const noexcept
     {
-        juce::Rectangle<float> bezel, face;
-        juce::Point<float> pivot;
-        float radius = 100.0f, capRadius = 20.0f, faceCorner = 4.0f;
+        return (decoded ? shownOut : shownIn)[(size_t) juce::jlimit (0, numBars - 1, bar)];
+    }
 
-        juce::Point<float> at (float angle, float r) const noexcept
-        {
-            return { pivot.x + r * std::sin (angle), pivot.y - r * std::cos (angle) };
-        }
-    };
+    /** The lower edge of a bar in Hz (bar numBars: the top of the axis). */
+    static float barEdgeHz (int bar) noexcept;
 
 private:
-    Geometry geometry() const;
-    void paintFace (juce::Graphics&, const Geometry&) const;
+    juce::Rectangle<float> plotArea() const noexcept;
+    float hzToX (float hz) const noexcept;
+    float dbToY (float db) const noexcept;
+    void paintGrid (juce::Graphics&) const;
 
     SlitageAudioProcessor& proc;
-    dsp::VuBallistics needle;
-    double input = 0.0;
-    float sinceAudio = 1.0f, dim = 0.0f;
-    float paintedAngle = -10.0f, paintedDim = -1.0f;
-    CachedLayer face;
+    std::array<float, numBars> targetIn {}, targetOut {}, shownIn {}, shownOut {};
+    float bandwidthX = -1.0f, sinceFrame = 10.0f;
+    float bandwidthHz = 17000.0f;
+    juce::String rateText, detailText, stateText;
+    int qualityBars = 5;
+    float lossPercent = 0.0f;
+    bool running = false;
+    CachedLayer grid;
 };
 
 //==============================================================================
-/** An oscilloscope on the tape: its input and output, lined up in time (the tape's delay taken out), on an
-    enamel dial behind glass with a finely printed graticule. The traces are ink: the input pale silver grey,
-    the output blue-black.
-
-    - The trace starts at a rising zero crossing of the (lowpassed) input. Of the crossings in the last
-      25 ms it takes the one whose waveform is most like the previous picture, at a fraction of a sample,
-      so a steady tone stands still.
-    - Each column shows the lowest and highest value in its time slice, so fine detail (and what the
-      codec removes) shows as thickness instead of being skipped.
-    - The picture is smoothed over about 60 ms, like the afterglow of a phosphor screen. The height
-      follows the level in 1-2-5 steps (like a volts/div switch): at once when the music gets louder,
-      after a while when it gets quieter, and the change itself is smooth. */
-class ScopeView : public PlateDisplay
-{
-public:
-    explicit ScopeView (SlitageAudioProcessor&);
-
-    void advance (float dt);
-    void paint (juce::Graphics&) override;
-    void resized() override   { screen.invalidate(); }
-
-    static constexpr int columns = 240, divisionsX = 10, divisionsY = 8;
-    static constexpr double secondsPerDivision = 0.002;
-
-private:
-    struct Trace
-    {
-        std::array<float, columns> lo {}, hi {};
-    };
-
-    /** Takes a new picture from the codec; returns its peak, or a negative value if no audio came in. */
-    float capture();
-    juce::Rectangle<float> screenArea() const;
-    void paintScreen (juce::Graphics&) const;
-
-    SlitageAudioProcessor& proc;
-    std::vector<float> in, out, lowpassed;
-    int window = 960, search = 1200;
-    double rate = 0.0;
-    int64_t lastWritten = -1;
-
-    static constexpr int signatureLength = 48;
-    std::array<float, signatureLength> signature {};
-    bool hasSignature = false;
-
-    Trace targetIn, targetOut, shownIn, shownOut;
-    bool hasFrame = false;
-
-    float recentPeak = 0.0f, lowerFor = 0.0f, sinceCapture = 0.0f, logPerDivision = -4.0f;
-    int step = 4;
-    float traceAlpha = 1.0f;
-    bool needsPaint = true;
-    CachedLayer screen;
-};
-
-//==============================================================================
-/** A goniometer on the codec: left against right, turned 45 degrees, for its input (pale grey ink) and
-    output (deep violet ink), on a round enamel dial in a ring of silver, like a watch: the directions
-    engraved in the ring and a graduation every 5 degrees.
-
-    - Mono stands upright (M), a signal in one channel only leans to its side (L, R), the wider the
-      stereo the rounder the figure, and the two channels out of phase lie flat (S).
-    - Every sample leaves a point that fades over about a fifth of a second, like the phosphor of a
-      real one, so the figure moves calmly.
-    - The size follows the level smoothly: quickly when the music gets louder, slowly when it gets
-      quieter. */
-class GoniometerView : public PlateDisplay
-{
-public:
-    explicit GoniometerView (SlitageAudioProcessor&);
-
-    void advance (float dt);
-    void paint (juce::Graphics&) override;
-    void resized() override   { screen.invalidate(); }
-
-    static constexpr int gridSize = 220;   // cells across the figure
-
-private:
-    juce::Rectangle<float> dialArea() const;     // the ring and the dial inside it
-    juce::Rectangle<float> screenArea() const;   // the enamel
-    juce::Rectangle<float> figureArea() const;   // full scale
-    void paintScreen (juce::Graphics&) const;
-
-    /** Adds a point of light at (x, y) in units of the figure's radius. */
-    static void splat (std::vector<float>& density, float x, float y, float weight) noexcept;
-
-    SlitageAudioProcessor& proc;
-    int64_t readPosition = -1;
-    std::vector<float> inL, inR, outL, outR;
-    std::vector<float> densityIn, densityOut;
-    juce::Image picture;
-    float scale = 4.0f, recentPeak = 0.0f, traceAlpha = 1.0f;
-    bool needsPaint = true, lowLatencyLabel = false;
-    CachedLayer screen;
-};
-
-//==============================================================================
-/** The order of the three sections as a signal flow: IN, three boxes, OUT. Clicking a box chooses which
-    section goes there; it swaps places with the section that was there. */
+/** The order of the two sections as a signal flow: In, two pills, Out, and a button that swaps them.
+    A click on a pill swaps them too. When the order changes, the pills glide to their new places. */
 class ChainView : public juce::Component,
                   public juce::SettableTooltipClient
 {
@@ -213,19 +158,24 @@ public:
     /** The order shown (an index into dsp::chainOrders). */
     int getChain() const noexcept   { return chain; }
 
-    /** The order after choosing a section for a box: the section that was in that box takes the
-        chosen one's old place. */
-    static int orderWith (int chain, int slot, dsp::Section) noexcept;
+    /** The other order. */
+    static int swapped (int chain) noexcept   { return chain == 0 ? 1 : 0; }
+
+    /** Swaps the order, as the button does. */
+    void swap();
+
+    juce::Rectangle<float> swapButtonArea() const noexcept;
 
 private:
-    std::array<juce::Rectangle<float>, 3> slotAreas() const;
-    int slotAt (juce::Point<float>) const;
-    void choose (int slot, dsp::Section);
+    float pillWidth (dsp::Section) const;
+    std::array<float, 2> targetX() const;   // the pills' left edges, by section
 
     SlitageAudioProcessor& proc;
     juce::ParameterAttachment attachment;
-    int chain = 0, hovered = -1, menuSlot = -1;
-    std::array<bool, 3> on { { true, true, true } };
+    int chain = 0;
+    int hovered = -1;   // 0, 1: a pill (by section), 2: the button
+    std::array<bool, 2> on { { true, true } };
+    std::array<float, 2> x { { -1.0f, -1.0f } };
 };
 
 //==============================================================================

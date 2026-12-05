@@ -49,6 +49,11 @@ public:
 
     static bool isPresetParameter (const juce::String& paramID);
 
+    /** Values saved by Slitage 1.x (a session, an A/B slot or a preset file): the Signal Chain is
+        mapped to the order of the cassette and the codec, and the tube's controls and the tape speed,
+        which are gone, are removed. */
+    static void upgradeFromVersion1 (juce::ValueTree& values);
+
 private:
     void parameterValueChanged (int, float) override;
     void parameterGestureChanged (int, bool) override {}

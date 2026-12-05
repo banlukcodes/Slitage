@@ -1,7 +1,5 @@
 #include "PluginEditor.h"
 
-#include "gui/Silver.h"
-
 #include <BinaryData.h>
 
 using namespace slitage;
@@ -28,45 +26,146 @@ namespace
 
         return "Auto " + params::formatHz ((float) dsp::autoBandwidthHz (raw (p, params::bitrate), p.getNumProcessedChannels()));
     }
+
+    /** A whole number with a real minus sign, as the displays write it. */
+    juce::String signedWhole (int v)
+    {
+        return v < 0 ? utf8 ("\xe2\x88\x92") + juce::String (-v) : juce::String (v);
+    }
+
+    // ---- where things are, in the window's logical coordinates (MainView::logicalWidth x logicalHeight)
+    constexpr int headerHeight = 58;
+    const juce::Rectangle<int> cassettePanel { 12, 70, 572, 534 }, codecPanel { 596, 70, 572, 534 }, globalPanel { 12, 616, 1156, 132 };
+    const juce::Rectangle<int> cassetteBand { 22, 80, 552, 36 }, codecBand { 606, 80, 552, 36 };
+    const juce::Rectangle<int> cassetteWell { 26, 126, 544, 200 }, codecWell { 610, 126, 544, 200 };
+    constexpr int captionTop = 628;   // Signal chain, Emphasis, Levels
+    constexpr std::array<int, 3> dividers { { 404, 700, 942 } };
+
+    /** A knob centred on centreX with its caption's top at top, for a dial of the given diameter. */
+    juce::Rectangle<int> knobAt (int centreX, int top, int width, int diameter)
+    {
+        return { centreX - width / 2, top, width, Knob::heightFor (diameter) };
+    }
+
+    /** Gel (a button, a row of segments) whose face is the given rectangle: the component is a pixel larger
+        on every side, where its outline lies. */
+    juce::Rectangle<int> gelAt (int x, int y, int w, int h)
+    {
+        return { x - 1, y - 1, w + 2, h + 2 };
+    }
+
+    /** The orb with the cat, and the name, in the header bar. */
+    void paintBrand (juce::Graphics& g)
+    {
+        const juce::Rectangle<float> orb (14.0f, 10.0f, 38.0f, 38.0f);
+        juce::Path ring;
+        ring.addEllipse (orb.expanded (2.0f));
+        juce::DropShadow (juce::Colour (0, 45, 100).withAlpha (0.5f), 6, { 0, 2 }).drawForPath (g, ring);
+        g.setColour (juce::Colours::white.withAlpha (0.75f));
+        g.fillPath (ring);
+
+        // Glass, lit from above
+        const auto c = orb.getCentre();
+        const float lightY = orb.getY() + 0.28f * orb.getHeight();
+        const float reach = std::hypot (orb.getWidth() * 0.5f, orb.getBottom() - lightY);   // to the farthest corner
+        juce::ColourGradient glass (juce::Colours::white, c.x, lightY, juce::Colour (0xff71c1ec), c.x + reach, lightY, true);
+        glass.addColour (0.42, juce::Colour (0xffeaf8ff));
+        glass.addColour (0.78, juce::Colour (0xffa8dcf8));
+        g.setGradientFill (glass);
+        g.fillEllipse (orb);
+
+        {
+            // Its lower edge in shade
+            juce::Path disc;
+            disc.addEllipse (orb);
+            juce::Graphics::ScopedSaveState state (g);
+            g.reduceClipRegion (disc);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0, 95, 165).withAlpha (0.0f), 0.0f, orb.getBottom() - 9.0f,
+                                                     juce::Colour (0, 95, 165).withAlpha (0.35f), 0.0f, orb.getBottom(), false));
+            g.fillRect (orb.withTop (orb.getBottom() - 9.0f));
+        }
+
+        constexpr float catHeight = 24.0f;
+        const float catWidth = catLogoWidth (catHeight);
+        g.setColour (juce::Colour (0xff0d7fcb));
+        drawCatLogo (g, { c.x - catWidth * 0.5f, c.y - catHeight * 0.5f - 1.0f, catWidth, catHeight });
+
+        // "Slitage" in white, with a soft glow and a thin shadow under it
+        constexpr float inkHeight = 24.0f;
+        const juce::Rectangle<float> word (62.0f, 3.0f, 220.0f, 48.0f);
+        {
+            constexpr int pad = 20;
+            juce::Image ink (juce::Image::SingleChannel, (int) word.getWidth() + 2 * pad, headerHeight, true);
+            {
+                juce::Graphics ig (ink);
+                ig.setColour (juce::Colours::white);
+                drawWordmark (ig, "Slitage", word.withX ((float) pad), inkHeight);
+            }
+            juce::Graphics::ScopedSaveState state (g);
+            g.addTransform (juce::AffineTransform::translation (word.getX() - (float) pad, 0.0f));
+            juce::DropShadow (juce::Colours::white.withAlpha (0.55f), 14, {}).drawForImage (g, ink);
+        }
+        g.setColour (juce::Colour (0, 55, 115).withAlpha (0.55f));
+        drawWordmark (g, "Slitage", word.translated (0.0f, 1.0f), inkHeight);
+        g.setColour (juce::Colours::white);
+        drawWordmark (g, "Slitage", word, inkHeight);
+    }
+
+    /** A section's icon, name and what it is, on its band. */
+    void paintBandText (juce::Graphics& g, juce::Rectangle<float> band, bool cassette, const juce::String& title, const juce::String& subtitle)
+    {
+        auto r = band.withTrimmedLeft (14.0f).withTrimmedRight (48.0f);   // the power button sits at the right
+        const auto icon = r.removeFromLeft (22.0f);
+
+        if (cassette)
+            drawCassetteIcon (g, icon.withSizeKeepingCentre (22.0f, 15.0f), juce::Colours::white);
+        else
+            drawCodecIcon (g, icon.withSizeKeepingCentre (21.0f, 15.0f), juce::Colours::white);
+
+        r.removeFromLeft (9.0f);
+        const auto titleFont = makeFont (17.0f, "Bold");
+        g.setFont (titleFont);
+        drawTextOnGel (g, title, r.removeFromLeft (juce::GlyphArrangement::getStringWidth (titleFont, title) + 2.0f),
+                       juce::Justification::centredLeft, juce::Colours::black.withAlpha (0.28f));
+        r.removeFromLeft (9.0f);
+        g.setFont (makeFont (12.5f, "Medium"));
+        drawTextOnGel (g, subtitle, r, juce::Justification::centredLeft, juce::Colours::black.withAlpha (0.18f), 0.95f);
+    }
 }
 
 //==============================================================================
 MainView::MainView (SlitageAudioProcessor& p, juce::LookAndFeel& l)
     : proc (p), lnf (l),
-      tubePower (p.apvts, params::tubeOn, "Tube on/off", Palette::tube),
-      tubeType (param (p, params::tubeType),
-                { { "PREAMP", { "12AX7", "12AT7", "12AU7" }, 3.0f }, { "POWER", { "6L6GC", "EL34" }, 2.0f } },
-                Palette::tube),
-      tubeDrive (p.apvts, params::tubeDrive, "DRIVE", Palette::tube),
-      tubeBias (p.apvts, params::tubeBias, "BIAS", Palette::tube, true),
-      tubeMeter (p),
-      tapePower (p.apvts, params::tapeOn, "Tape on/off", Palette::tape),
-      tapeSpeed (param (p, params::tapeSpeed),
-                 { { "CASSETTE", { "1.875 ips" }, 1.3f }, { "REEL TO REEL", { "3.75", "7.5", "15", "30 ips" }, 4.0f } },
-                 Palette::tape),
-      tapeDrive (p.apvts, params::tapeDrive, "DRIVE", Palette::tape),
-      tapeBias (p.apvts, params::tapeBias, "BIAS", Palette::tape, true),
-      tapeWow (p.apvts, params::tapeWow, "WOW", Palette::tape),
-      tapeFlutter (p.apvts, params::tapeFlutter, "FLUTTER", Palette::tape),
-      tapeNoise (p.apvts, params::tapeNoise, "HISS", Palette::tape),
-      tapeScope (p),
-      codecPower (p.apvts, params::codecOn, "Codec on/off", Palette::codec),
-      blockChoice (param (p, params::block), { "1.3", "2.7", "5.3", "10.7", "21.3 ms" }, Palette::codec),
-      lossMode (param (p, params::lossMode), { "GAP", "REPEAT" }, Palette::codec),
-      listen (param (p, params::removed), { "DECODED", "REMOVED" }, Palette::codec),
-      bitrate (p.apvts, params::bitrate, "BITRATE", Palette::codec),
-      bandwidth (p.apvts, params::bandwidth, "BANDWIDTH", Palette::codec),
-      packetLoss (p.apvts, params::packetLoss, "PACKET LOSS", Palette::codec),
-      jitter (p.apvts, params::jitter, "JITTER", Palette::codec),
-      goniometer (p),
+      tapePower (p.apvts, params::tapeOn, "Cassette on/off"),
+      tapeType (param (p, params::tapeType), juce::StringArray (utf8 ("I \xc2\xb7 Normal"), utf8 ("II \xc2\xb7 Chrome"), utf8 ("IV \xc2\xb7 Metal")),
+                Accents::cassette),
+      tapeDeck (param (p, params::tapeDeck), juce::StringArray ("Studio", "Home", "Portable"), Accents::cassette),
+      tapeDrive (p.apvts, params::tapeDrive, "Rec level", Accents::cassette),
+      tapeBias (p.apvts, params::tapeBias, "Bias", Accents::cassette, true),
+      tapeWow (p.apvts, params::tapeWow, "Wow", Accents::cassette),
+      tapeFlutter (p.apvts, params::tapeFlutter, "Flutter", Accents::cassette),
+      tapeWear (p.apvts, params::tapeWear, "Wear", Accents::cassette),
+      tapeAzimuth (p.apvts, params::tapeAzimuth, "Azimuth", Accents::cassette, true),
+      tapeNoise (p.apvts, params::tapeNoise, "Hiss", Accents::cassette),
+      tapeGeneration (p.apvts, params::tapeGeneration, "Generation", Accents::cassette),
+      cassette (p),
+      codecPower (p.apvts, params::codecOn, "Codec on/off"),
+      blockChoice (param (p, params::block), juce::StringArray ("1.3", "2.7", "5.3", "10.7", "21.3 ms"), Accents::codec),
+      lossMode (param (p, params::lossMode), juce::StringArray ("Gap", "Repeat"), Accents::codec),
+      listen (param (p, params::removed), juce::StringArray ("Decoded", "Removed"), Accents::codec),
+      bitrate (p.apvts, params::bitrate, "Bitrate", Accents::codec),
+      bandwidth (p.apvts, params::bandwidth, "Bandwidth", Accents::codec),
+      packetLoss (p.apvts, params::packetLoss, "Packet loss", Accents::codec),
+      jitter (p.apvts, params::jitter, "Jitter", Accents::codec),
+      spectrum (p),
       chainView (p),
-      emphLow (p.apvts, params::emphLow, "LOW", Palette::global, true),
-      emphLowFreq (p.apvts, params::emphLowFreq, "FREQ", Palette::global),
-      emphHigh (p.apvts, params::emphHigh, "HIGH", Palette::global, true),
-      emphHighFreq (p.apvts, params::emphHighFreq, "FREQ", Palette::global),
-      input (p.apvts, params::input, "INPUT", Palette::global, true),
-      output (p.apvts, params::output, "OUTPUT", Palette::global, true),
-      mix (p.apvts, params::mix, "MIX", Palette::global),
+      emphLow (p.apvts, params::emphLow, "Low", Accents::global, true),
+      emphLowFreq (p.apvts, params::emphLowFreq, "Freq", Accents::global),
+      emphHigh (p.apvts, params::emphHigh, "High", Accents::global, true),
+      emphHighFreq (p.apvts, params::emphHighFreq, "Freq", Accents::global),
+      input (p.apvts, params::input, "Input", Accents::global, true),
+      output (p.apvts, params::output, "Output", Accents::global, true),
+      mix (p.apvts, params::mix, "Mix", Accents::global),
       meters (p),
       autoAttachment (param (p, params::autoBandwidth),
                       [this] (float v)
@@ -78,42 +177,43 @@ MainView::MainView (SlitageAudioProcessor& p, juce::LookAndFeel& l)
 {
     for (auto* c : std::initializer_list<juce::Component*> {
              &presetButton, &saveButton, &abA, &abB, &abCopy, &bypassButton, &prevPreset, &nextPreset, &undoButton, &redoButton, &menuButton,
-             &tubePower, &tubeType, &tubeDrive, &tubeBias, &tubeMeter,
-             &tapePower, &tapeSpeed, &tapeDrive, &tapeBias, &tapeWow, &tapeFlutter, &tapeNoise, &tapeScope,
-             &codecPower, &blockChoice, &lossMode, &listen, &bitrate, &bandwidth, &packetLoss, &jitter, &jointButton, &autoButton, &goniometer,
+             &tapePower, &tapeType, &tapeDeck, &tapeDrive, &tapeBias, &tapeWow, &tapeFlutter, &tapeWear, &tapeAzimuth, &tapeNoise,
+             &tapeGeneration, &cassette,
+             &codecPower, &blockChoice, &bitrate, &bandwidth, &packetLoss, &jitter, &jointButton, &autoButton, &lossMode, &listen, &spectrum,
              &chainView, &emphLow, &emphLowFreq, &emphHigh, &emphHighFreq, &input, &output, &mix, &meters, &calibrationLabel,
              &lowLatencyButton })
         addAndMakeVisible (c);
 
     addChildComponent (presetNameEditor);
 
-    // The displays are opaque: each paints the plate it is set into from the same picture as the window
-    for (auto* display : std::initializer_list<PlateDisplay*> { &tubeMeter, &tapeScope, &goniometer })
-        display->paintPlate = [this] (juce::Graphics& g) { drawBackdrop (g); };
-
     // A value typed under a knob is an undo step of its own, also when it is set by a click on another control
-    for (auto* k : { &tubeDrive, &tubeBias, &tapeDrive, &tapeBias, &tapeWow, &tapeFlutter, &tapeNoise, &bitrate, &bandwidth,
-                     &packetLoss, &jitter, &emphLow, &emphLowFreq, &emphHigh, &emphHighFreq, &input, &output, &mix })
+    for (auto* k : { &tapeDrive, &tapeBias, &tapeWow, &tapeFlutter, &tapeWear, &tapeAzimuth, &tapeNoise, &tapeGeneration,
+                     &bitrate, &bandwidth, &packetLoss, &jitter,
+                     &emphLow, &emphLowFreq, &emphHigh, &emphHighFreq, &input, &output, &mix })
     {
         k->onBeginEdit = [this] { proc.undoHistory.beginEdit(); };
         k->onEndEdit = [this] { proc.undoHistory.poll (false); };
     }
 
     // ---- what each control does (shown when the pointer rests on it) -----------------------
-    tubePower.setTooltip ("Tube on/off (10 ms fade).");
-    tubeType.setTooltip (utf8 ("Preamp: a triode, each at its own operating point: 12AX7 (\u03bc 100), 12AT7 (\u03bc 60), 12AU7 (\u03bc 21.5). "
-                               "Power: a push-pull pair of output tubes in class AB1, fitted to their data sheets."));
-    tubeDrive.slider.setTooltip ("Level at the grid. The output is level-matched at 0 VU.");
-    tubeBias.slider.setTooltip ("Operating point: cold (-) towards cut-off, hot (+) towards grid current.");
-
-    tapePower.setTooltip ("Tape on/off (10 ms fade).");
-    tapeSpeed.setTooltip (utf8 ("Speed and equalisation: 1 7/8 ips IEC 120 \u00b5s, 3 3/4 NAB 90 \u00b5s, 7 1/2 IEC 70 \u00b5s, "
-                                "15 IEC 35 \u00b5s, 30 AES 17.5 \u00b5s."));
-    tapeDrive.slider.setTooltip ("Record level relative to the operating level. The output is level-matched.");
+    tapePower.setTooltip ("Cassette on/off (10 ms fade).");
+    tapeType.setTooltip (utf8 ("Tape formulation, each with its own headroom and replay equalisation: I ferric (120 \xc2\xb5s), "
+                               "II chrome (70 \xc2\xb5s), IV metal (70 \xc2\xb5s), with the most headroom."));
+    tapeDeck.setTooltip ("The deck: Studio 20 Hz - 20 kHz, wow and flutter 0.035 % WRMS; Home 30 Hz - 15 kHz, 0.06 %; "
+                         "Portable 40 Hz - 11 kHz, 0.3 %.");
+    tapeDrive.slider.setTooltip ("Record level: 0 dB puts the calibration level on the tape at its reference level. "
+                                 "The output is level-matched.");
     tapeBias.slider.setTooltip ("Bias current: under (-) brighter with more distortion, over (+) cleaner and duller.");
-    tapeWow.slider.setTooltip ("Slow speed variation (0.4 to 1.6 Hz). 100 % = 2.5 % peak; limited to 0.5 % in low latency.");
-    tapeFlutter.slider.setTooltip ("Fast speed variation (6 to 31 Hz). 100 % = 0.6 % peak.");
-    tapeNoise.slider.setTooltip ("Hiss in dBFS RMS at drive 0 dB, shaped by the playback equalisation.");
+    tapeWow.slider.setTooltip ("Slow speed variation (0.42 to 1.63 Hz). 100 % = 2.5 % peak; in low latency at most 0.33 - 0.43 %, by the deck and the flutter.");
+    tapeFlutter.slider.setTooltip ("Fast speed variation (6.3 to 31 Hz), on top of the deck's own. 100 % = 0.6 % peak.");
+    tapeWear.slider.setTooltip ("Worn tape and a dirty head: duller treble (-6.2 dB at 10 kHz at 100 %) and short dropouts "
+                                "(about 1.5 a second at 100 %).");
+    tapeAzimuth.slider.setTooltip (utf8 ("Tilt of the replay head in arcminutes: the treble falls (10\xe2\x80\xb2: -1.9 dB at 10 kHz) "
+                                         "and in mono the channels cancel in notches (20\xe2\x80\xb2: the first at 4.55 kHz)."));
+    tapeNoise.slider.setTooltip ("Hiss in dBFS RMS at record level 0 dB, shaped by the replay equalisation. "
+                                 "Without noise reduction about -72 (I), -76 (II) and -79 (IV).");
+    tapeGeneration.slider.setTooltip ("Copies of copies: each generation goes through the deck again, with its losses and its hiss. "
+                                      "The 3rd on the Home deck: -8.9 dB at 15 kHz, 3.5 dB more hiss.");
 
     codecPower.setTooltip (codecPowerTip);
     blockChoice.setTooltip ("Transform block length: long for frequency resolution, short for time resolution (less pre-echo).");
@@ -126,17 +226,19 @@ MainView::MainView (SlitageAudioProcessor& p, juce::LookAndFeel& l)
     lossMode.setTooltip ("A lost frame: silence (Gap) or the last frame again (Repeat).");
     listen.setTooltip ("Decoded output, or Removed: the input minus the decoded output.");
 
-    emphLow.slider.setTooltip ("Low shelf before the tube and the tape, the exact opposite after: more drives the bass harder.");
+    chainView.setTooltip ("The order of the cassette and the codec. A click on a section or on Swap order swaps them, with a short fade.");
+    emphLow.slider.setTooltip ("Low shelf before the cassette, the exact opposite after: more drives the bass harder into the tape.");
     emphLowFreq.slider.setTooltip ("Frequency of the low shelf (half its gain).");
-    emphHigh.slider.setTooltip ("High shelf before the tube and the tape, the exact opposite after: the treble saturates sooner, with less hiss.");
+    emphHigh.slider.setTooltip ("High shelf before the cassette, the exact opposite after: the treble saturates sooner, with less hiss.");
     emphHighFreq.slider.setTooltip ("Frequency of the high shelf (half its gain).");
     input.slider.setTooltip ("Level into the chain.");
     output.slider.setTooltip ("Output level.");
     mix.slider.setTooltip ("Dry/wet, time-aligned.");
     bypassButton.setTooltip ("Bypass at the same latency.");
-    lowLatencyButton.setTooltip ("Low latency for tracking: the codec leaves the chain and the wow is limited to 0.5 %. "
+    lowLatencyButton.setTooltip ("Low latency for tracking: the codec leaves the chain and the wow is limited to 0.33 - 0.43 %. "
                                  "Saved with the session, not with presets.");
-    calibrationLabel.setTooltip ("Calibration: the level the tube and the tape treat as 0 VU. Saved with the session, not with presets.");
+    calibrationLabel.setTooltip ("Calibration: the level the cassette records at its reference level (0 dB on the record meter). "
+                                 "Saved with the session, not with presets.");
     abA.setTooltip ("Setting A");
     abB.setTooltip ("Setting B");
     abCopy.setTooltip ("Copy to the other slot");
@@ -154,9 +256,9 @@ MainView::MainView (SlitageAudioProcessor& p, juce::LookAndFeel& l)
     for (auto* b : { &bypassButton, &jointButton })
         b->setClickingTogglesState (true);
 
-    bypassButton.setColour (juce::TextButton::buttonOnColourId, Palette::warn);
-    jointButton.setColour (juce::TextButton::buttonOnColourId, Palette::codec);
-    autoButton.setColour (juce::TextButton::buttonOnColourId, Palette::codec);
+    bypassButton.setColour (juce::TextButton::buttonOnColourId, Accents::bypass.deep);
+    jointButton.setColour (juce::TextButton::buttonOnColourId, Accents::codec.deep);
+    autoButton.setColour (juce::TextButton::buttonOnColourId, Accents::codec.deep);
     bypassAttachment = std::make_unique<ButtonAttachment> (p.apvts, params::bypass, bypassButton);
     jointAttachment = std::make_unique<ButtonAttachment> (p.apvts, params::jointStereo, jointButton);
 
@@ -164,14 +266,21 @@ MainView::MainView (SlitageAudioProcessor& p, juce::LookAndFeel& l)
     autoButton.onClick = [this] { setAutoBandwidth (! autoButton.getToggleState()); };
 
     lowLatencyButton.setClickingTogglesState (false);
-    lowLatencyButton.setColour (juce::TextButton::buttonOnColourId, Palette::global);
+    lowLatencyButton.setColour (juce::TextButton::buttonOnColourId, Accents::global.deep);
     lowLatencyButton.onClick = [this] { proc.setLowLatency (! proc.isLowLatency()); updateSections(); };
     calibrationLabel.onClick = [this] { showCalibrationMenu(); };
     autoAttachment.sendInitialUpdate();
     bandwidth.setValueText ([this] { return autoBandwidthText (proc); });
+    tapeGeneration.setValueText ([this]
+                                 {
+                                     const auto names = params::generationChoices();
+                                     return names[juce::jlimit (0, names.size() - 1, juce::roundToInt (raw (proc, params::tapeGeneration)))] + " gen";
+                                 });
 
     // ---- header -------------------------------------------------------------------------------
-    presetButton.setColour (juce::TextButton::textColourOffId, Palette::text);
+    for (auto* b : { &saveButton, &abA, &abB, &abCopy, &bypassButton })
+        b->getProperties().set ("header", true);
+
     presetButton.onClick = [this] { showPresetMenu(); };
     prevPreset.onClick = [this] { proc.presets.step (-1); updateHeader(); };
     nextPreset.onClick = [this] { proc.presets.step (1); updateHeader(); };
@@ -179,8 +288,8 @@ MainView::MainView (SlitageAudioProcessor& p, juce::LookAndFeel& l)
 
     abA.setClickingTogglesState (false);
     abB.setClickingTogglesState (false);
-    abA.setColour (juce::TextButton::buttonOnColourId, Palette::textDim);   // the active slot: a darker silver key
-    abB.setColour (juce::TextButton::buttonOnColourId, Palette::textDim);
+    abA.setColour (juce::TextButton::buttonOnColourId, Accents::header.deep);   // the active slot: a key of deep blue gel
+    abB.setColour (juce::TextButton::buttonOnColourId, Accents::header.deep);
     abA.onClick = [this] { proc.presets.selectSlot (0); updateHeader(); };
     abB.onClick = [this] { proc.presets.selectSlot (1); updateHeader(); };
     abCopy.onClick = [this] { proc.presets.copyActiveToOther(); };
@@ -189,14 +298,14 @@ MainView::MainView (SlitageAudioProcessor& p, juce::LookAndFeel& l)
     redoButton.onClick = [this] { proc.undoHistory.redo(); updateHeader(); };
     menuButton.onClick = [this] { showMainMenu(); };
 
-    presetNameEditor.setFont (makeFont (14.0f));
+    presetNameEditor.setFont (makeFont (15.0f, true));
     presetNameEditor.setJustification (juce::Justification::centred);
-    presetNameEditor.setTextToShowWhenEmpty ("Preset name", Palette::textFaint);
+    presetNameEditor.setTextToShowWhenEmpty ("Preset name", Palette::ink3);
+    presetNameEditor.setBorder (juce::BorderSize<int> (0));
     presetNameEditor.onReturnKey = [this] { finishSavePreset (true); };
     presetNameEditor.onEscapeKey = [this] { finishSavePreset (false); };
     presetNameEditor.onFocusLost = [this] { finishSavePreset (false); };
 
-    shownChain = juce::jlimit (0, dsp::numChainOrders - 1, juce::roundToInt (raw (p, params::chain)));
     setSize (logicalWidth, logicalHeight);
     updateHeader();
     updateSections();
@@ -207,9 +316,8 @@ MainView::~MainView() = default;
 //==============================================================================
 void MainView::tick (float dt)
 {
-    tubeMeter.advance (dt);
-    tapeScope.advance (dt);
-    goniometer.advance (dt);
+    cassette.advance (dt);
+    spectrum.advance (dt);
     chainView.advance (dt);
     meters.advance (dt);
     updateHeader();
@@ -232,7 +340,7 @@ void MainView::updateHeader()
     const int slot = proc.presets.getActiveSlot();
     abA.setToggleState (slot == 0, juce::dontSendNotification);
     abB.setToggleState (slot == 1, juce::dontSendNotification);
-    abCopy.setButtonText (slot == 0 ? "A > B" : "B > A");
+    abCopy.setButtonText (utf8 (slot == 0 ? "A \xe2\x80\xba B" : "B \xe2\x80\xba A"));
     undoButton.setEnabled (proc.undoHistory.canUndo());
     redoButton.setEnabled (proc.undoHistory.canRedo());
 
@@ -270,18 +378,8 @@ void MainView::updateSections()
 {
     // In low-latency mode the codec is out of the chain, whatever its switch says
     const bool low = proc.isLowLatency();
-    const std::array<bool, 3> on { { raw (proc, params::tubeOn) > 0.5f, raw (proc, params::tapeOn) > 0.5f,
-                                     raw (proc, params::codecOn) > 0.5f && ! low } };
-
+    const std::array<bool, 2> on { { raw (proc, params::tapeOn) > 0.5f, raw (proc, params::codecOn) > 0.5f && ! low } };
     bool redraw = false;
-
-    // The tube's band names the stage: the preamp triodes or the push-pull output stage
-    if (const bool power = dsp::isPowerTube ((dsp::TubeType) juce::jlimit (0, dsp::numTubeTypes - 1, juce::roundToInt (raw (proc, params::tubeType))));
-        power != shownPowerTube)
-    {
-        shownPowerTube = power;
-        redraw = true;
-    }
 
     if (low != shownLowLatency)
     {
@@ -292,11 +390,11 @@ void MainView::updateSections()
         redraw = true;   // the codec's band says why it is off
     }
 
-    // The calibration, in the LEVELS row
+    // The calibration, in the Levels group
     if (const double cal = proc.getCalibration(); ! dsp::exactly (cal, shownCalibration))
     {
         shownCalibration = cal;
-        calibrationLabel.setText ("0 VU = " + juce::String (juce::roundToInt (cal)) + " dBFS");
+        calibrationLabel.setText ("0 VU = " + signedWhole (juce::roundToInt (cal)) + " dBFS");
     }
 
     if (on != sectionOn || redraw)
@@ -304,31 +402,17 @@ void MainView::updateSections()
         sectionOn = on;
         const auto alpha = [] (bool o) { return o ? 1.0f : 0.5f; };
 
-        for (auto* c : std::initializer_list<juce::Component*> { &tubeType, &tubeDrive, &tubeBias })
+        // The emphasis works around the cassette, so it rests with it
+        for (auto* c : std::initializer_list<juce::Component*> { &tapeType, &tapeDeck, &tapeDrive, &tapeBias, &tapeWow, &tapeFlutter,
+                                                                  &tapeWear, &tapeAzimuth, &tapeNoise, &tapeGeneration,
+                                                                  &emphLow, &emphLowFreq, &emphHigh, &emphHighFreq })
             c->setAlpha (alpha (on[0]));
-
-        for (auto* c : std::initializer_list<juce::Component*> { &tapeSpeed, &tapeDrive, &tapeBias, &tapeWow, &tapeFlutter, &tapeNoise })
-            c->setAlpha (alpha (on[1]));
 
         for (auto* c : std::initializer_list<juce::Component*> { &blockChoice, &lossMode, &listen, &bitrate, &bandwidth, &packetLoss,
                                                                   &jitter, &jointButton, &autoButton })
-            c->setAlpha (alpha (on[2]));
+            c->setAlpha (alpha (on[1]));
 
-        // The emphasis works around the tube and the tape
-        for (auto* c : std::initializer_list<juce::Component*> { &emphLow, &emphLowFreq, &emphHigh, &emphHighFreq })
-            c->setAlpha (alpha (on[0] || on[1]));
-
-        backdrop.invalidate();   // the bands of the sections turn grey or take their colour again
-        repaint();
-    }
-
-    // The plates stand in the order of the chain
-    const int chain = juce::jlimit (0, dsp::numChainOrders - 1, juce::roundToInt (raw (proc, params::chain)));
-
-    if (chain != shownChain)
-    {
-        shownChain = chain;
-        resized();
+        backdrop.invalidate();   // the bands turn grey or take their colour again
         repaint();
     }
 
@@ -358,266 +442,113 @@ void MainView::setAutoBandwidth (bool shouldBeAuto)
 }
 
 //==============================================================================
-void MainView::drawBackdrop (juce::Graphics& g)
-{
-    backdrop.draw (g, getWidth(), getHeight(), [this] (juce::Graphics& bg) { paintBackdrop (bg); });
-}
-
 void MainView::paintBackdrop (juce::Graphics& g)
 {
-    // Crumpled aluminium foil, and on it plates of tarnished silver
-    silver::drawFoil (g, getLocalBounds().toFloat(), 606u);
+    const auto area = getLocalBounds().toFloat();
+    drawSky (g, area);
+    drawHeaderBar (g, area.withHeight ((float) headerHeight));
+    paintBrand (g);
 
-    // The header is a strip of the same silver; its upper corners lie outside the window
-    silver::drawPlate (g, headerArea.toFloat().withTop (-30.0f).expanded (30.0f, 0.0f), 14.0f, 505u, 0.85f);
+    for (const auto& panel : { cassettePanel, codecPanel, globalPanel })
+        drawGlassPanel (g, panel.toFloat());
 
-    const uint32_t seeds[] = { 101u, 202u, 303u };
-    const juce::Colour colours[] = { Palette::tube, Palette::tape, Palette::codec };
+    // ---- the sections' bands: orange and blue, grey while a section is off
+    drawBand (g, cassetteBand.toFloat(), Accents::cassette, sectionOn[0]);
+    drawBand (g, codecBand.toFloat(), Accents::codec, sectionOn[1]);
+    paintBandText (g, cassetteBand.toFloat(), true, "Cassette", sectionOn[0] ? "compact cassette deck" : "off");
+    paintBandText (g, codecBand.toFloat(), false, "Codec",
+                   sectionOn[1] ? "perceptual audio codec" : (shownLowLatency ? "off in low latency" : "off"));
 
-    for (size_t i = 0; i < cards.size(); ++i)
-    {
-        silver::drawPlate (g, cards[i].toFloat(), 14.0f, seeds[i]);
+    // ---- the wells the displays sit in (each display lays its own shine over its picture)
+    drawWell (g, cassetteWell.toFloat());
+    drawWell (g, codecWell.toFloat());
 
-        // The band with the section's name, in the section's colour (grey when it is off)
-        const auto band = bands[i].toFloat();
-        const float corner = band.getHeight() * 0.5f;
-        const auto colour = sectionOn[i] ? colours[i] : Palette::off;
-        g.setGradientFill (metalGradient (colour, band));
-        g.fillRoundedRectangle (band, corner);
-        drawSheen (g, band, corner, 0.3f);
-        g.setColour (colour.darker (0.6f).withAlpha (0.5f));
-        g.drawRoundedRectangle (band.reduced (0.5f), corner, 1.0f);
-    }
+    // ---- labels
+    g.setFont (makeFont (12.5f, true));
+    g.setColour (Palette::ink2);
 
-    silver::drawPlate (g, globalCard.toFloat(), 14.0f, 404u);
+    for (const auto& [text, x, y] : { std::tuple<const char*, int, int> { "Tape", 32, 336 }, { "Deck", 320, 336 },
+                                      { "Block", 616, 336 }, { "Listen", 616, 548 } })
+        g.drawText (text, juce::Rectangle<int> (x, y, 80, 28), juce::Justification::centredLeft, false);
+
+    g.setFont (makeFont (12.5f, "Bold"));
+    g.setColour (Palette::ink);
+
+    for (const auto& [text, x] : { std::pair<const char*, int> { "Signal chain", 32 }, { "Emphasis", 422 }, { "Levels", 960 } })
+        g.drawText (text, juce::Rectangle<int> (x, captionTop, 150, 17), juce::Justification::centredLeft, false);
+
+    for (const int x : dividers)
+        drawDivider (g, (float) x, (float) globalPanel.getY() + 14.0f, (float) globalPanel.getY() + 118.0f);
 }
 
 void MainView::paint (juce::Graphics& g)
 {
-    drawBackdrop (g);
+    backdrop.draw (g, getWidth(), getHeight(), [this] (juce::Graphics& bg) { paintBackdrop (bg); });
 
-    // ---- the cat and the name, engraved in the header
-    const auto brand = headerArea.reduced (20, 0).removeFromLeft (240).toFloat();
-    constexpr float logoHeight = 36.0f;
-    const float logoWidth = catLogoWidth (logoHeight);
-    const juce::Rectangle<float> logo (brand.getX(), brand.getCentreY() - logoHeight * 0.5f - 1.0f, logoWidth, logoHeight);
-    const auto word = brand.withTrimmedLeft (logoWidth + 11.0f);
-
-    g.setColour (juce::Colours::white.withAlpha (0.7f));   // the lit lower edge of the engraving
-    drawCatLogo (g, logo.translated (0.0f, 1.0f));
-    drawWordmark (g, "Slitage", word.translated (0.0f, 1.0f), 25.0f);
-    g.setColour (Palette::text);
-    drawCatLogo (g, logo);
-    drawWordmark (g, "Slitage", word, 25.0f);
-
-    // ---- the names of the sections on their bands
-    const char* titles[] = { "TUBE", "TAPE", "CODEC" };
-    const char* subtitles[] = { shownPowerTube ? "push-pull power stage" : "triode gain stage", "magnetic tape machine", "perceptual audio codec" };
-    const auto titleFont = makeFont (12.5f, "Bold").withExtraKerningFactor (0.14f);
-
-    for (size_t i = 0; i < cards.size(); ++i)
-    {
-        auto text = bands[i].toFloat().reduced (14.0f, 0.0f);
-        const auto subtitleArea = text.withTrimmedLeft (juce::GlyphArrangement::getStringWidth (titleFont, titles[i]) + 10.0f).withTrimmedRight (30.0f);
-        g.setFont (titleFont);
-        g.setColour (juce::Colours::black.withAlpha (0.25f));
-        g.drawText (titles[i], text.translated (0.0f, 1.0f), juce::Justification::centredLeft, false);
-        g.setColour (juce::Colours::white);
-        g.drawText (titles[i], text, juce::Justification::centredLeft, false);
-        g.setColour (juce::Colours::white.withAlpha (0.88f));
-        g.setFont (makeFont (11.5f, "Medium"));
-        const bool outOfChain = i == 2 && shownLowLatency;
-        g.drawText (sectionOn[i] ? subtitles[i] : (outOfChain ? "off in low-latency mode" : "off"), subtitleArea,
-                    juce::Justification::centredLeft, false);
-    }
-
-    // ---- labels engraved in the silver
-    const auto labelFont = makeFont (11.0f, true).withExtraKerningFactor (0.1f);
-    auto engraved = [&] (const juce::String& text, juce::Rectangle<int> area)
-    {
-        g.setFont (labelFont);
-        g.setColour (juce::Colours::white.withAlpha (0.55f));
-        g.drawText (text, area.translated (0, 1), juce::Justification::centredLeft, false);
-        g.setColour (Palette::textDim);
-        g.drawText (text, area, juce::Justification::centredLeft, false);
-    };
-
-    const char* rowNames[] = { "TYPE", "SPEED", "BLOCK", "LISTEN" };
-
-    for (size_t i = 0; i < rowLabels.size(); ++i)
-        engraved (rowNames[i], rowLabels[i]);
-
-    engraved ("SIGNAL CHAIN", chainLabel.withTrimmedLeft (2));
-    engraved ("LEVELS", levelLabel);
-
-    // EMPHASIS, with an engraved rule over its four knobs
-    engraved ("EMPHASIS", emphasisLabel);
-    {
-        const float x0 = (float) emphasisLabel.getX() + juce::GlyphArrangement::getStringWidth (labelFont, "EMPHASIS") + 10.0f;
-        const float x1 = (float) emphasisLabel.getRight() - 6.0f;
-        const float y = (float) emphasisLabel.getCentreY() + 0.5f;
-        g.setColour (juce::Colours::white.withAlpha (0.55f));
-        g.fillRect (juce::Rectangle<float> (x0, y + 1.0f, x1 - x0, 1.0f));
-        g.setColour (Palette::textDim.withAlpha (0.45f));
-        g.fillRect (juce::Rectangle<float> (x0, y, x1 - x0, 1.0f));
-    }
-    g.setColour (Palette::textDim);
-    g.setFont (makeFont (11.5f, "Medium"));
+    g.setColour (Palette::ink3);
+    g.setFont (makeFont (12.0f, true));
     g.drawFittedText (shownLatency, latencyArea, juce::Justification::centredLeft, 1, 0.85f);
 }
 
 void MainView::resized()
 {
     backdrop.invalidate();
-    auto r = getLocalBounds();
-    headerArea = r.removeFromTop (54);
 
     // ---- header
-    auto h = headerArea.reduced (16, 12);
-    h.removeFromLeft (190);
-    menuButton.setBounds (h.removeFromRight (34));
-    h.removeFromRight (8);
-    bypassButton.setBounds (h.removeFromRight (86));
-    h.removeFromRight (14);
-    redoButton.setBounds (h.removeFromRight (34));
-    h.removeFromRight (4);
-    undoButton.setBounds (h.removeFromRight (34));
-    h.removeFromRight (14);
-    abCopy.setBounds (h.removeFromRight (58));
-    h.removeFromRight (4);
-    abB.setBounds (h.removeFromRight (30));
-    h.removeFromRight (2);
-    abA.setBounds (h.removeFromRight (30));
-    h.removeFromRight (14);
+    prevPreset.setBounds (gelAt (372, 14, 30, 30));
+    presetButton.setBounds (gelAt (408, 13, 300, 32));
+    presetNameEditor.setBounds (presetButton.getBounds().reduced (34, 7));
+    nextPreset.setBounds (gelAt (714, 14, 30, 30));
+    saveButton.setBounds (gelAt (752, 14, 60, 30));
+    abA.setBounds (gelAt (840, 14, 32, 30));
+    abB.setBounds (gelAt (876, 14, 32, 30));
+    abCopy.setBounds (gelAt (912, 14, 56, 30));
+    undoButton.setBounds (gelAt (982, 14, 30, 30));
+    redoButton.setBounds (gelAt (1016, 14, 30, 30));
+    bypassButton.setBounds (gelAt (1056, 14, 74, 30));
+    menuButton.setBounds (gelAt (1138, 14, 30, 30));
 
-    auto preset = h.withSizeKeepingCentre (juce::jmin (h.getWidth(), 430), h.getHeight());
-    prevPreset.setBounds (preset.removeFromLeft (30));
-    preset.removeFromLeft (4);
-    saveButton.setBounds (preset.removeFromRight (56));
-    preset.removeFromRight (4);
-    nextPreset.setBounds (preset.removeFromRight (30));
-    preset.removeFromRight (4);
-    presetButton.setBounds (preset);
-    presetNameEditor.setBounds (preset);
+    // ---- cassette: the power button on the band (a 28 px orb with room for its ring), the display, two
+    // rows of switches and two rows of knobs in four columns
+    tapePower.setBounds (cassetteBand.getRight() - 35, cassetteBand.getY() + 1, 34, 34);
+    cassette.setBounds (cassetteWell);
+    tapeType.setBounds (gelAt (70, 336, 236, 28));
+    tapeDeck.setBounds (gelAt (358, 336, 212, 28));
+    tapeDrive.setBounds (knobAt (94, 372, 120, 70));
+    tapeBias.setBounds (knobAt (230, 376, 110, 62));
+    tapeWow.setBounds (knobAt (366, 376, 110, 62));
+    tapeFlutter.setBounds (knobAt (502, 376, 110, 62));
+    tapeWear.setBounds (knobAt (94, 490, 110, 54));
+    tapeAzimuth.setBounds (knobAt (230, 490, 110, 54));
+    tapeNoise.setBounds (knobAt (366, 490, 110, 54));
+    tapeGeneration.setBounds (knobAt (502, 490, 110, 54));
 
-    // ---- global strip at the bottom, the three plates in between, in the order of the chain
-    r.removeFromTop (12);
-    globalCard = r.removeFromBottom (140).reduced (12, 0).withTrimmedBottom (12);
-    auto cardsArea = r.withTrimmedBottom (12).reduced (12, 0);
-    constexpr int gap = 12;
-    const int available = cardsArea.getWidth() - 2 * gap;
-    std::array<int, 3> widths { { juce::roundToInt ((float) available * 0.29f), juce::roundToInt ((float) available * 0.33f), 0 } };
-    widths[2] = available - widths[0] - widths[1];
+    // ---- codec
+    codecPower.setBounds (codecBand.getRight() - 35, codecBand.getY() + 1, 34, 34);
+    spectrum.setBounds (codecWell);
+    blockChoice.setBounds (gelAt (662, 336, 492, 28));
+    bitrate.setBounds (knobAt (678, 372, 120, 70));
+    bandwidth.setBounds (knobAt (814, 376, 110, 62));
+    packetLoss.setBounds (knobAt (950, 376, 110, 62));
+    jitter.setBounds (knobAt (1086, 376, 110, 62));
+    jointButton.setBounds (gelAt (624, 504, 132, 28));
+    autoButton.setBounds (gelAt (772, 504, 76, 28));
+    lossMode.setBounds (gelAt (948, 504, 192, 28));
+    listen.setBounds (gelAt (672, 548, 468, 28));
 
-    for (const auto section : dsp::chainOrders[(size_t) shownChain])
-    {
-        const auto i = (size_t) section;
-        cards[i] = cardsArea.removeFromLeft (widths[i]);
-        cardsArea.removeFromLeft (gap);
-    }
-
-    std::array<juce::Rectangle<int>, 3> displays, controls;
-
-    for (size_t i = 0; i < cards.size(); ++i)
-    {
-        auto c = cards[i].reduced (14);
-        bands[i] = c.removeFromTop (28);
-        c.removeFromTop (10);
-        controls[i] = c.removeFromBottom (232);
-        c.removeFromBottom (12);
-        displays[i] = c;
-    }
-
-    for (auto [power, i] : { std::pair<PowerButton*, size_t> { &tubePower, 0 }, { &tapePower, 1 }, { &codecPower, 2 } })
-        power->setBounds (bands[i].withTrimmedRight (2).removeFromRight (28).reduced (2));
-
-    tubeMeter.setBounds (displays[0]);
-    tapeScope.setBounds (displays[1]);
-    goniometer.setBounds (displays[2]);
-
-    // ---- tube controls
-    {
-        auto c = controls[0];
-        constexpr int captions = (int) GroupedChoice::captionHeight;   // PREAMP | POWER above the switch
-        auto row = c.removeFromTop (captions + 26);
-        rowLabels[0] = row.removeFromLeft (54).withTrimmedTop (captions);
-        tubeType.setBounds (row);
-        c.removeFromTop (8);
-        const int w = c.getWidth() / 2;
-        tubeDrive.setBounds (c.removeFromLeft (w).withSizeKeepingCentre (w, 150));
-        tubeBias.setBounds (c.withSizeKeepingCentre (w, 150));
-    }
-
-    // ---- tape controls
-    {
-        auto c = controls[1];
-        constexpr int captions = (int) GroupedChoice::captionHeight;   // CASSETTE | REEL TO REEL above the switch
-        auto row = c.removeFromTop (captions + 26);
-        rowLabels[1] = row.removeFromLeft (54).withTrimmedTop (captions);
-        tapeSpeed.setBounds (row);
-        c.removeFromTop (8);
-        auto row1 = c.removeFromTop (100);
-        tapeDrive.setBounds (row1.removeFromLeft (row1.getWidth() / 2));
-        tapeBias.setBounds (row1);
-        auto row2 = c;
-        const int w = row2.getWidth() / 3;
-        tapeWow.setBounds (row2.removeFromLeft (w));
-        tapeFlutter.setBounds (row2.removeFromLeft (w));
-        tapeNoise.setBounds (row2);
-    }
-
-    // ---- codec controls
-    {
-        auto c = controls[2];
-        auto row = c.removeFromTop (26);
-        rowLabels[2] = row.removeFromLeft (54);
-        blockChoice.setBounds (row);
-        c.removeFromTop (10);
-        auto knobs = c.removeFromTop (122);
-        const int w = knobs.getWidth() / 4;
-        bitrate.setBounds (knobs.removeFromLeft (w));
-        bandwidth.setBounds (knobs.removeFromLeft (w));
-        packetLoss.setBounds (knobs.removeFromLeft (w));
-        jitter.setBounds (knobs);
-        c.removeFromTop (10);
-        auto toggles = c.removeFromTop (26);
-        jointButton.setBounds (toggles.removeFromLeft (w).reduced (2, 0));
-        autoButton.setBounds (toggles.removeFromLeft (w).reduced (16, 0));
-        lossMode.setBounds (toggles.reduced (6, 0));
-        c.removeFromTop (10);
-        row = c.removeFromTop (26);
-        rowLabels[3] = row.removeFromLeft (54);
-        listen.setBounds (row);
-    }
-
-    // ---- global strip
-    {
-        auto c = globalCard.reduced (18, 10);
-        auto chainArea = c.removeFromLeft (344);
-        chainLabel = chainArea.removeFromTop (16);
-        chainView.setBounds (chainArea.withTrimmedTop (2));
-        c.removeFromLeft (16);
-
-        auto emphasisArea = c.removeFromLeft (256);
-        emphasisLabel = emphasisArea.removeFromTop (16);
-        const int ew = emphasisArea.getWidth() / 4;
-
-        for (auto* k : { &emphLow, &emphLowFreq, &emphHigh })
-            k->setBounds (emphasisArea.removeFromLeft (ew));
-
-        emphHighFreq.setBounds (emphasisArea);
-        c.removeFromLeft (16);
-        input.setBounds (c.removeFromLeft (78));
-        output.setBounds (c.removeFromLeft (78));
-        mix.setBounds (c.removeFromLeft (78));
-        c.removeFromLeft (20);
-        auto labelRow = c.removeFromTop (16);
-        calibrationLabel.setBounds (labelRow.removeFromRight (130));
-        levelLabel = labelRow;
-        meters.setBounds (c.removeFromTop (58));
-        lowLatencyButton.setBounds (c.removeFromRight (112).withSizeKeepingCentre (112, 24));
-        latencyArea = c;
-    }
+    // ---- global: signal chain | emphasis | input, output, mix | levels
+    chainView.setBounds (20, 656, 380, 88);
+    emphLow.setBounds (knobAt (458, 648, 66, 46));
+    emphLowFreq.setBounds (knobAt (524, 648, 66, 46));
+    emphHigh.setBounds (knobAt (590, 648, 66, 46));
+    emphHighFreq.setBounds (knobAt (656, 648, 66, 46));
+    input.setBounds (knobAt (752, 638, 76, 54));
+    output.setBounds (knobAt (828, 638, 76, 54));
+    mix.setBounds (knobAt (904, 638, 76, 54));
+    calibrationLabel.setBounds (1024, captionTop - 1, 130, 19);
+    meters.setBounds (960, 652, 196, 44);
+    latencyArea = { 960, 706, 96, 26 };
+    lowLatencyButton.setBounds (gelAt (1058, 706, 96, 26));
 }
 
 //==============================================================================
@@ -691,7 +622,8 @@ void MainView::showPresetMenu()
 
 void MainView::beginSavePreset()
 {
-    presetButton.setVisible (false);
+    // The field stays; the name is typed in it
+    presetButton.setEditing (true);
     presetNameEditor.setText (proc.presets.getCurrentName() == "Default" ? juce::String() : proc.presets.getCurrentName(), false);
     presetNameEditor.setVisible (true);
     presetNameEditor.grabKeyboardFocus();
@@ -704,7 +636,7 @@ void MainView::finishSavePreset (bool save)
         return;
 
     presetNameEditor.setVisible (false);
-    presetButton.setVisible (true);
+    presetButton.setEditing (false);
 
     if (save && proc.presets.saveUserPreset (presetNameEditor.getText()))
         updateHeader();
@@ -729,9 +661,9 @@ void MainView::showMainMenu()
                                 juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                                                   .withIconType (juce::MessageBoxIconType::NoIcon)
                                                                   .withTitle ("Slitage " + juce::String (params::versionString))
-                                                                  .withMessage ("Tubes (preamp triodes or a push-pull output stage), magnetic tape and a "
-                                                                                "perceptual audio codec, each modelled from its physics or its standard.\n\n"
-                                                                                "Lindra Audio. Built with JUCE (AGPLv3).")
+                                                                  .withMessage ("A compact cassette deck and a perceptual audio codec: the tape "
+                                                                                "modelled from its physics, the codec from how such codecs are "
+                                                                                "built.\n\nLindra Audio. Built with JUCE (AGPLv3).")
                                                                   .withButton ("OK", 1)
                                                                   .withAssociatedComponent (safe.getComponent()),
                                                               nullptr);
@@ -742,14 +674,14 @@ void MainView::showCalibrationMenu()
 {
     juce::PopupMenu menu;
     menu.setLookAndFeel (&lnf);
-    menu.addSectionHeader ("0 VU (where the tube and the tape are aligned)");
+    menu.addSectionHeader ("0 VU (the tape's reference level, 200 nWb/m)");
     const double current = proc.getCalibration();
     const auto& choices = SlitageAudioProcessor::calibrationChoices();
 
     for (size_t i = 0; i < choices.size(); ++i)
     {
         const double v = choices[i];
-        auto name = juce::String (juce::roundToInt (v)) + " dBFS";
+        auto name = signedWhole (juce::roundToInt (v)) + " dBFS";
 
         if (dsp::exactly (v, -20.0))   name << "   SMPTE RP 155";
         if (dsp::exactly (v, -18.0))   name << "   EBU R 68";
@@ -759,7 +691,7 @@ void MainView::showCalibrationMenu()
 
     const bool isDefault = dsp::exactly (SlitageAudioProcessor::getDefaultCalibration(), current);
     menu.addSeparator();
-    menu.addItem (100, "Use " + juce::String (juce::roundToInt (current)) + " dBFS for new instances", ! isDefault, isDefault);
+    menu.addItem (100, "Use " + signedWhole (juce::roundToInt (current)) + " dBFS for new instances", ! isDefault, isDefault);
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&calibrationLabel),
                         [safe = juce::Component::SafePointer<MainView> (this)] (int result)
@@ -819,7 +751,7 @@ SlitageAudioProcessorEditor::~SlitageAudioProcessorEditor()
 
 void SlitageAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (Palette::background);
+    g.fillAll (findColour (juce::ResizableWindow::backgroundColourId));
 }
 
 void SlitageAudioProcessorEditor::resized()

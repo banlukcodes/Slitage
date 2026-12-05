@@ -1,6 +1,6 @@
 // Objective tests for the Slitage sound engine.
 //
-//   SlitageDspTests [outputDir] [--quick]
+//   SlitageDspTests [outputDir] [--quick] [--calibrate]
 //
 // Every check compares a measurement with a number from a standard, a paper or the design
 // (latency, level, bit rate, distortion, noise, speed deviation ...). The measurements are printed,
@@ -12,7 +12,9 @@
 
 #include "dsp/Engine.h"
 
+#include <algorithm>
 #include <chrono>
+#include <complex>
 #include <cstdio>
 #include <functional>
 #include <numeric>
@@ -332,28 +334,22 @@ Stereo runEngine (const Vec& inL, const Vec& inR, double fs, const dsp::EnginePa
 dsp::EngineParams allOff()
 {
     dsp::EngineParams p;
-    p.tubeOn = p.tapeOn = false;
+    p.tapeOn = false;
     p.codecOn = false;
     return p;
 }
 
-dsp::EngineParams tubeOnly (dsp::TubeType t, double drive, double bias = 0.0)
-{
-    auto p = allOff();
-    p.tubeOn = true;
-    p.tube.type = t;
-    p.tube.driveDb = drive;
-    p.tube.bias = bias;
-    return p;
-}
-
-dsp::EngineParams tapeOnly (dsp::TapeSpeed s, double drive, double bias = 0.0)
+/** The cassette alone, without hiss, wear or azimuth error. The studio deck unless asked: the least
+    flutter and the widest response. */
+dsp::EngineParams cassetteOnly (dsp::TapeType type = dsp::TapeType::typeI, double drive = 0.0, dsp::Deck deck = dsp::Deck::studio, double bias = 0.0)
 {
     auto p = allOff();
     p.tapeOn = true;
-    p.tape.speed = s;
+    p.tape.type = type;
+    p.tape.deck = deck;
     p.tape.driveDb = drive;
     p.tape.bias = bias;
+    p.tape.hissDb = -120.0;
     return p;
 }
 
@@ -372,6 +368,9 @@ struct CoreRun
     Stereo out;   // aligned with the input
     double bitsPerSecond = 0.0, lostShare = 0.0, meanBurst = 0.0;
     int frames = 0;
+
+    // The display's band levels, as power summed over the frames after the first four
+    std::vector<double> edgeHz, signalPower, decodedPower;
 };
 
 CoreRun runCore (const Vec& inL, const Vec& inR, double fs, const dsp::CodecSettings& s, int block, bool bypass = false)
@@ -407,6 +406,20 @@ CoreRun runCore (const Vec& inL, const Vec& inR, double fs, const dsp::CodecSett
             core.infoReady = false;
             ++res.frames;
             bits += core.lastInfo.bitsUsed;
+            const auto& info = core.lastInfo;
+
+            if (res.frames > 4)
+            {
+                res.edgeHz.assign (info.edgeHz.begin(), info.edgeHz.begin() + info.numBands + 1);
+                res.signalPower.resize ((size_t) info.numBands, 0.0);
+                res.decodedPower.resize ((size_t) info.numBands, 0.0);
+
+                for (int b = 0; b < info.numBands; ++b)
+                {
+                    res.signalPower[(size_t) b] += std::pow (10.0, info.signalDb[(size_t) b] / 10.0);
+                    res.decodedPower[(size_t) b] += std::pow (10.0, info.decodedDb[(size_t) b] / 10.0);
+                }
+            }
 
             if (core.lastInfo.lost)
             {
@@ -437,7 +450,235 @@ double maxDiff (const Vec& a, const Vec& b, int start = 0)
 
     return m;
 }
+
+//==============================================================================
+// Cassette measurements
+
+/** The RBJ cookbook's band-pass with 0 dB at its peak (Filters.h has no band-pass). */
+dsp::BiquadCoeffs bandpass (double fs, double f, double q)
+{
+    const double w = dsp::twoPi * f / fs, alpha = std::sin (w) / (2.0 * q);
+    return dsp::design::normalise (alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * std::cos (w), 1.0 - alpha);
+}
+
+/** Complex amplitude of the component at f (Blackman-Harris window), with its phase. */
+std::complex<double> tonePhasor (const Vec& y, double f, double fs, int start, int len)
+{
+    std::complex<double> acc;
+    double wsum = 0.0;
+
+    for (int i = 0; i < len; ++i)
+    {
+        const double t = (double) i / (len - 1);
+        const double w = 0.35875 - 0.48829 * std::cos (dsp::twoPi * t) + 0.14128 * std::cos (2 * dsp::twoPi * t) - 0.01168 * std::cos (3 * dsp::twoPi * t);
+        acc += w * (double) y[(size_t) (start + i)] * std::polar (1.0, -dsp::twoPi * f * (start + i) / fs);
+        wsum += w;
+    }
+
+    return 2.0 * acc / wsum;
+}
+
+/** The speed of a recorded 3150 Hz tone (the test frequency of IEC 60386), sample by sample: the
+    relative deviation of its instantaneous frequency. Complex demodulation, a fourth-order Butterworth
+    lowpass at 400 Hz, then the phase's derivative. */
+std::vector<double> speedOf (const Vec& y, double fs, double f0 = 3150.0)
+{
+    const auto lp1 = dsp::design::lowpass (fs, 400.0, 0.54119610), lp2 = dsp::design::lowpass (fs, 400.0, 1.30656296);
+    dsp::BiquadState r1, r2, q1, q2;
+    std::vector<double> speed (y.size(), 0.0);
+    double previous = 0.0;
+
+    for (size_t i = 0; i < y.size(); ++i)
+    {
+        const double ph = dsp::twoPi * f0 * (double) i / fs;
+        const double re = r2.process (lp2, r1.process (lp1, y[i] * std::cos (ph)));
+        const double im = q2.process (lp2, q1.process (lp1, -y[i] * std::sin (ph)));
+        const double phase = std::atan2 (im, re);
+        double d = phase - previous;
+
+        while (d > dsp::pi)
+            d -= dsp::twoPi;
+
+        while (d < -dsp::pi)
+            d += dsp::twoPi;
+
+        previous = phase;
+        speed[i] = d * fs / (dsp::twoPi * f0);
+    }
+
+    return speed;
+}
+
+/** A speed signal from `from` to `to`: weighted RMS (IEC 60386 weighting), the largest slow deviation
+    (below 2 Hz: wow) and the largest fast one (above 4 Hz: flutter). The filters run from the start. */
+struct SpeedStats
+{
+    double weightedRms = 0.0, wowPeak = 0.0, flutterPeak = 0.0;
+};
+
+SpeedStats speedStats (const std::vector<double>& s, double fs, int from, int to)
+{
+    const auto w = bandpass (fs, 4.0, 2.0 / 3.0);
+    const auto lo = dsp::design::lowpass (fs, 2.0, 0.7071), hi = dsp::design::highpass (fs, 4.0, 0.7071);
+    dsp::BiquadState sw, sl, sh;
+    SpeedStats r;
+    double acc = 0.0;
+    int count = 0;
+
+    for (int i = 0; i < std::min (to, (int) s.size()); ++i)
+    {
+        const double a = sw.process (w, s[(size_t) i]), b = sl.process (lo, s[(size_t) i]), c = sh.process (hi, s[(size_t) i]);
+
+        if (i >= from)
+        {
+            acc += a * a;
+            ++count;
+            r.wowPeak = std::max (r.wowPeak, std::abs (b));
+            r.flutterPeak = std::max (r.flutterPeak, std::abs (c));
+        }
+    }
+
+    r.weightedRms = std::sqrt (acc / std::max (1, count));
+    return r;
+}
+
+//==============================================================================
+// Calibration of the tape types (--calibrate)
+
+/** The steady-state fundamental and third harmonic of the magnetisation for a sine of peak field a. The
+    hysteresis does not depend on the rate; 256 samples a cycle. */
+struct Harmonics
+{
+    double f1 = 0.0, h3 = 0.0;
+};
+
+Harmonics magnetisation (double a, double c)
+{
+    constexpr int perCycle = 256, cycles = 6, measured = 2;
+    dsp::Hysteresis hyst;
+    dsp::Hysteresis::Params p;
+    p.c = c;
+    std::vector<double> m ((size_t) (perCycle * measured));
+
+    for (int i = 0; i < perCycle * cycles; ++i)
+    {
+        const double y = hyst.process (a * std::sin (dsp::twoPi * (i + 1) / perCycle), p);
+        const int k = i - perCycle * (cycles - measured);
+
+        if (k >= 0)
+            m[(size_t) k] = y;
+    }
+
+    auto harmonic = [&m] (int hn)
+    {
+        std::complex<double> acc;
+
+        for (size_t i = 0; i < m.size(); ++i)
+            acc += m[i] * std::polar (1.0, -dsp::twoPi * hn * measured * (double) (i + 1) / (double) m.size());
+
+        return 2.0 * std::abs (acc) / (double) m.size();
+    };
+
+    return { harmonic (1), harmonic (3) };
+}
+
+/** The record equalisation's gain at f for a treble time constant tau (as TapeStage::recordEqualisationDb). */
+double recordGain (double tau, double f)
+{
+    const std::complex<double> s (0.0, dsp::twoPi * f);
+    const auto treble = (1.0 + s * tau) / (1.0 + s * tau / dsp::TapeTuning::maxRecordBoost);
+    const auto bass = (1.0 + s * dsp::TapeTuning::lowTau) / (1.0 / dsp::TapeTuning::maxLowBoost + s * dsp::TapeTuning::lowTau);
+    return std::abs (treble * bass);
+}
+
+/** MOL from the magnetisation alone: the 400 Hz output where the output's 3rd harmonic reaches 3 %,
+    re the output at the reference level. The replay equalisation lowers the harmonic (1200 Hz) by
+    |P(1200)| / |P(400)| relative to the fundamental. */
+double molOf (double scale, double tau)
+{
+    const double c = dsp::TapeStage::reversibility (0.0);
+    const double p400 = recordGain (tau, 400.0), p1200 = recordGain (tau, 1200.0);
+    const double limit = 0.03 * p1200 / p400, a0 = scale * p400 * dsp::alignmentPeak();
+    double lo = std::log (a0 * 0.01), hi = std::log (a0 * 1000.0);
+
+    for (int i = 0; i < 50; ++i)
+    {
+        const double mid = 0.5 * (lo + hi);
+        const auto h = magnetisation (std::exp (mid), c);
+        (h.h3 / h.f1 < limit ? lo : hi) = mid;
+    }
+
+    return dsp::gainToDb (magnetisation (std::exp (0.5 * (lo + hi)), c).f1 / magnetisation (a0, c).f1);
+}
+
+/** SOL from the magnetisation alone: the 10 kHz output with the input 30 dB above the reference level,
+    re what the small-signal gain (at -30 dB) would give. */
+double solOf (double scale, double tau)
+{
+    const double c = dsp::TapeStage::reversibility (0.0), x = scale * recordGain (tau, 10000.0) * dsp::alignmentPeak();
+    return dsp::gainToDb (magnetisation (x * dsp::dbToGain (30.0), c).f1 / magnetisation (x * dsp::dbToGain (-30.0), c).f1) - 30.0;
+}
+
+/** Finds each type's field scale and record time constant (TapeTypeSpec) for its MOL and SOL targets. */
+void calibrateTypes()
+{
+    std::printf ("Calibrating the tape types to their MOL and SOL targets\n");
+
+    for (int t = 0; t < dsp::numTapeTypes; ++t)
+    {
+        const auto& spec = dsp::tapeTypeSpec ((dsp::TapeType) t);
+
+        auto scaleFor = [&spec] (double tau)
+        {
+            double lo = std::log (0.05), hi = std::log (200.0);
+
+            for (int i = 0; i < 40; ++i)
+            {
+                const double mid = 0.5 * (lo + hi);
+                (molOf (std::exp (mid), tau) > spec.molDb ? lo : hi) = mid;   // more field, lower MOL
+            }
+
+            return std::exp (0.5 * (lo + hi));
+        };
+
+        // The SOL against the time constant has a lowest point: a longer one lifts the treble more, until
+        // the lift reaches its limit and the midrange is lifted too. The record equalisation lifts the
+        // treble, so the time constant is searched on the treble side of that point.
+        double lowest = 1.0e9, tauLowest = 0.0;
+
+        for (double tau = 20.0e-6; tau < 3000.0e-6; tau *= 1.08)
+        {
+            const double sol = solOf (scaleFor (tau), tau);
+
+            if (sol < lowest)
+            {
+                lowest = sol;
+                tauLowest = tau;
+            }
+        }
+
+        if (lowest > spec.solDb)
+        {
+            std::printf ("  %s: the lowest SOL the record equalisation reaches is %+.2f dB (target %+.1f): raise its limit\n", spec.name, lowest, spec.solDb);
+            continue;
+        }
+
+        double lo = std::log (10.0e-6), hi = std::log (tauLowest);
+
+        for (int i = 0; i < 30; ++i)
+        {
+            const double mid = 0.5 * (lo + hi);
+            (solOf (scaleFor (std::exp (mid)), std::exp (mid)) > spec.solDb ? lo : hi) = mid;   // more treble lift, lower SOL
+        }
+
+        const double tau = std::exp (0.5 * (lo + hi)), scale = scaleFor (tau);
+        std::printf ("  %s: fieldScale %.5f, recordTau %.3f us  ->  MOL %+.2f dB (target %+.1f), SOL %+.2f dB (target %+.1f); treble lift at 10 kHz %+.1f dB\n",
+                     spec.name, scale, tau * 1.0e6, molOf (scale, tau), spec.molDb, solOf (scale, tau), spec.solDb,
+                     dsp::gainToDb (recordGain (tau, 10000.0)));
+    }
+}
 } // namespace
+
 
 //==============================================================================
 int main (int argc, char** argv)
@@ -449,6 +690,12 @@ int main (int argc, char** argv)
     {
         const auto a = juce::String::fromUTF8 (argv[i]);
 
+        if (a == "--calibrate")
+        {
+            calibrateTypes();
+            return 0;
+        }
+
         if (a == "--quick") quick = true;
         else outDir = juce::File (a);
     }
@@ -457,6 +704,9 @@ int main (int argc, char** argv)
     juce::ScopedNoDenormals noDenormals;
     const double fs = 48000.0;
     std::printf ("Slitage DSP tests  (output: %s)\n\n", outDir.getFullPathName().toRawUTF8());
+
+    const dsp::TapeType types[] = { dsp::TapeType::typeI, dsp::TapeType::typeII, dsp::TapeType::typeIV };
+    const dsp::Deck decks[] = { dsp::Deck::studio, dsp::Deck::home, dsp::Deck::portable };
 
     //==========================================================================
     std::printf ("1. Codec transform: MDCT + inverse with the sine window must reconstruct perfectly (Princen & Bradley 1986)\n");
@@ -484,17 +734,23 @@ int main (int argc, char** argv)
             const auto x = pinkNoise ((int) (0.4 * rate), 3, -20.0);
             int lat = 0;
             const auto r = runEngine (x, x, rate, allOff(), 512, {}, &lat);
-            check (maxDiff (r.L, x) == 0.0, juce::String (rate / 1000.0, 1) + " kHz, all sections off: bit-exact delay of "
+            check (maxDiff (r.L, x) == 0.0, juce::String (rate / 1000.0, 1) + " kHz, both sections off: bit-exact delay of "
                                                 + juce::String (lat) + " samples (" + juce::String (1000.0 * lat / rate, 1) + " ms)");
         }
 
         const auto x = pinkNoise ((int) (0.6 * fs), 4, -20.0);
-        auto mix0 = codecOnly (64.0);
-        mix0.tubeOn = mix0.tapeOn = true;
-        mix0.mix = 0.0;
-        check (maxDiff (runEngine (x, x, fs, mix0).L, x) == 0.0, "mix 0 %: the dry signal is bit-exact, whatever is switched on");
+        {
+            auto mix0 = codecOnly (64.0);
+            mix0.tapeOn = true;
+            mix0.tape.hissDb = -60.0;
+            mix0.tape.wear = 1.0;
+            mix0.tape.azimuthArcmin = 20.0;
+            mix0.tape.generations = 5;
+            mix0.mix = 0.0;
+            check (maxDiff (runEngine (x, x, fs, mix0).L, x) == 0.0, "mix 0 %: the dry signal is bit-exact, whatever is switched on");
+        }
 
-        // Every order of the chain: the same latency, and bit-exact with the sections off
+        // Both orders of the chain: the same latency, and bit-exact with the sections off
         {
             int firstLatency = -1;
             bool same = true, exact = true;
@@ -509,16 +765,29 @@ int main (int argc, char** argv)
                 firstLatency = firstLatency < 0 ? lat : firstLatency;
             }
 
-            check (same && exact, "all six orders of the chain: the same latency (" + juce::String (firstLatency)
+            check (same && exact, "both orders of the chain: the same latency (" + juce::String (firstLatency)
                                       + " samples) and a bit-exact delay with the sections off");
         }
 
-        // The processed paths: the best-matching lag of a band-limited signal must be 0
+        // The processed paths. The codec is a fixed delay: the best-matching lag of noise from 2 to 8 kHz
+        // must be 0, that is, within half a sample (the peak of the cross-correlation, between the samples
+        // by a parabola).
+        Vec band = whiteNoise ((int) (0.6 * fs), 5, -20.0);
+        {
+            const auto h1 = dsp::design::highpass (fs, 2000.0, 0.54119610), h2 = dsp::design::highpass (fs, 2000.0, 1.30656296);
+            const auto l1 = dsp::design::lowpass (fs, 8000.0, 0.54119610), l2 = dsp::design::lowpass (fs, 8000.0, 1.30656296);
+            dsp::BiquadState s1, s2, s3, s4;
+
+            for (auto& v : band)
+                v = (float) s4.process (l2, s3.process (l1, s2.process (h2, s1.process (h1, v))));
+        }
+
         auto lagOf = [&] (const dsp::EngineParams& p)
         {
+            const auto& x = band;
             const auto r = runEngine (x, x, fs, p);
+            std::array<double, 129> corr {};
             int best = 0;
-            double bestC = -1e300;
 
             for (int lag = -64; lag <= 64; ++lag)
             {
@@ -527,37 +796,113 @@ int main (int argc, char** argv)
                 for (int i = 4096; i < (int) x.size() - 4096; ++i)
                     c += (double) r.L[(size_t) i] * x[(size_t) (i - lag)];
 
-                if (c > bestC)
-                {
-                    bestC = c;
+                corr[(size_t) (lag + 64)] = c;
+
+                if (c > corr[(size_t) (best + 64)])
                     best = lag;
+            }
+
+            if (best <= -64 || best >= 64)
+                return (double) best;
+
+            const double a = corr[(size_t) (best + 63)], b = corr[(size_t) (best + 64)], c = corr[(size_t) (best + 65)];
+            const double den = a - 2.0 * b + c;
+            return best + (std::abs (den) > 0.0 ? 0.5 * (a - c) / den : 0.0);
+        };
+
+        // The cassette's delay moves with its flutter (the Portable deck: up to about 8 samples either way at
+        // 48 kHz), which smears the cross-correlation, and below 2 kHz its low-frequency roll-off turns the
+        // phase, as a real deck's does: part of its sound, not a delay. So its alignment is its mean delay
+        // at 3 kHz, where a comb filter against the dry signal would be heard: a 3 kHz tone, demodulated
+        // against the input (fourth-order Butterworth lowpass at 300 Hz), its phase difference unwrapped
+        // sample by sample and averaged with a Hann window over 3.5 s. The cross-correlation picks the
+        // right period of the tone (16 samples).
+        auto toneLagOf = [&] (const dsp::EngineParams& p)
+        {
+            constexpr double f0 = 3000.0;
+            const int n = (int) (4.0 * fs), from = (int) (0.4 * fs), to = n - (int) (0.1 * fs);
+            const auto x = sine (n, fs, f0, -20.0);
+            const auto r = runEngine (x, x, fs, p);
+            const auto lp1 = dsp::design::lowpass (fs, 300.0, 0.54119610), lp2 = dsp::design::lowpass (fs, 300.0, 1.30656296);
+            std::array<dsp::BiquadState, 8> st;
+            double prev = 0.0, unwrapped = 0.0, acc = 0.0, wsum = 0.0;
+
+            for (int i = 0; i < to; ++i)
+            {
+                const auto ref = std::polar (1.0, -dsp::twoPi * f0 * i / fs);
+                const auto lowpass = [&] (std::complex<double> v, size_t k)
+                {
+                    const double re = st[k + 1].process (lp2, st[k].process (lp1, v.real()));
+                    const double im = st[k + 3].process (lp2, st[k + 2].process (lp1, v.imag()));
+                    return std::complex<double> (re, im);
+                };
+                const auto yb = lowpass ((double) r.L[(size_t) i] * ref, 0), xb = lowpass ((double) x[(size_t) i] * ref, 4);
+                const double ph = std::arg (yb * std::conj (xb));
+                unwrapped += std::remainder (ph - prev, dsp::twoPi);
+                prev = ph;
+
+                if (i >= from)
+                {
+                    const double w = 0.5 - 0.5 * std::cos (dsp::twoPi * (i - from) / (to - from));
+                    acc += w * unwrapped;
+                    wsum += w;
                 }
             }
 
-            return best;
+            const double period = fs / f0, coarse = lagOf (p);
+            double lag = -acc / wsum / dsp::twoPi * period;
+            lag += period * std::round ((coarse - lag) / period);
+            return lag;
         };
 
+        auto aligned = [] (double lag) { return std::abs (lag) < 0.5; };
+        auto lagText = [] (double lag) { return juce::String (lag, 2); };
+
         for (int b = 0; b < dsp::numCodecBlocks; ++b)
-            check (lagOf (codecOnly (256.0, b)) == 0, "codec, block " + juce::String (dsp::codecBlockMs (b, fs), 1) + " ms: aligned (lag 0)");
-
-        check (lagOf (tubeOnly (dsp::TubeType::t12AX7, 6.0)) == 0, "tube: aligned (lag 0)");
-        check (lagOf (tubeOnly (dsp::TubeType::t6L6GC, 6.0)) == 0 && lagOf (tubeOnly (dsp::TubeType::tEL34, 6.0)) == 0,
-               "power tubes (6L6GC, EL34): aligned (lag 0)");
-        check (lagOf (tapeOnly (dsp::TapeSpeed::ips15, 0.0)) == 0, "tape 15 ips: aligned (lag 0)");
-
-        bool allAligned = true;
-
-        for (int c = 0; c < dsp::numChainOrders; ++c)
         {
-            auto all = codecOnly (256.0);
-            all.tubeOn = all.tapeOn = true;
-            all.chain = c;
-            allAligned = allAligned && lagOf (all) == 0;
+            const double lag = lagOf (codecOnly (256.0, b));
+            check (aligned (lag), "codec, block " + juce::String (dsp::codecBlockMs (b, fs), 1) + " ms: aligned (lag " + lagText (lag) + " samples)");
         }
 
-        check (allAligned, "all six orders with every section on: aligned (lag 0)");
+        {
+            bool every = true;
+            double worst = 0.0;
 
-        // ---- Low latency: the codec leaves the chain and the tape's wow/flutter delay is 1.5 ms
+            for (auto t : types)
+                for (auto d : decks)
+                {
+                    const double lag = toneLagOf (cassetteOnly (t, 0.0, d));
+                    every = every && aligned (lag);
+                    worst = std::abs (lag) > std::abs (worst) ? lag : worst;
+                }
+
+            check (every, "cassette, every tape type on every deck: aligned (largest lag " + lagText (worst) + " samples)");
+
+            auto copies = cassetteOnly (dsp::TapeType::typeII, 6.0, dsp::Deck::home);
+            copies.tape.generations = 5;
+            copies.tape.wear = 0.5;
+            const double lag = toneLagOf (copies);
+            check (aligned (lag), "cassette, 5th generation with wear: aligned (lag " + lagText (lag) + " samples)");
+        }
+
+        {
+            bool every = true;
+            juce::String lags;
+
+            for (int c = 0; c < dsp::numChainOrders; ++c)
+            {
+                auto all = codecOnly (256.0);
+                all.tapeOn = true;
+                all.chain = c;
+                const double lag = toneLagOf (all);
+                every = every && aligned (lag);
+                lags << (c == 0 ? "" : " and ") << lagText (lag);
+            }
+
+            check (every, "both orders with both sections on: aligned (lag " + lags + " samples)");
+        }
+
+        // ---- Low latency: the codec leaves the chain and the cassette's wow/flutter delay is 1.5 ms
         auto lowOf = [] (dsp::EngineParams p) { p.lowLatency = true; return p; };
 
         for (double rate : { 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0 })
@@ -566,7 +911,7 @@ int main (int argc, char** argv)
             int lat = 0;
             const auto r = runEngine (xr, xr, rate, lowOf (allOff()), 512, {}, &lat);
             const double ms = 1000.0 * lat / rate;
-            check (maxDiff (r.L, xr) == 0.0 && ms < 5.0, "low latency, " + juce::String (rate / 1000.0, 1) + " kHz, all sections off: bit-exact delay of "
+            check (maxDiff (r.L, xr) == 0.0 && ms < 5.0, "low latency, " + juce::String (rate / 1000.0, 1) + " kHz, both sections off: bit-exact delay of "
                                                         + juce::String (lat) + " samples (" + juce::String (ms, 2) + " ms; design < 5 ms)");
         }
 
@@ -576,8 +921,10 @@ int main (int argc, char** argv)
             check (maxDiff (runEngine (x, x, fs, codecSwitchedOn).L, x) == 0.0, "low latency with the codec switched on: still a bit-exact delay (the codec is out of the chain)");
         }
 
-        check (lagOf (lowOf (tubeOnly (dsp::TubeType::t12AX7, 6.0))) == 0 && lagOf (lowOf (tapeOnly (dsp::TapeSpeed::ips15, 0.0))) == 0,
-               "low latency: tube and tape aligned (lag 0)");
+        {
+            const double lag = toneLagOf (lowOf (cassetteOnly()));
+            check (aligned (lag), "low latency: the cassette is aligned (lag " + lagText (lag) + " samples)");
+        }
 
         {
             bool lowAligned = true, lowExact = true;
@@ -585,16 +932,16 @@ int main (int argc, char** argv)
             for (int c = 0; c < dsp::numChainOrders; ++c)
             {
                 auto all = lowOf (codecOnly (256.0));
-                all.tubeOn = all.tapeOn = true;
+                all.tapeOn = true;
                 all.chain = c;
-                lowAligned = lowAligned && lagOf (all) == 0;
+                lowAligned = lowAligned && aligned (toneLagOf (all));
 
                 auto off = lowOf (allOff());
                 off.chain = c;
                 lowExact = lowExact && maxDiff (runEngine (x, x, fs, off).L, x) == 0.0;
             }
 
-            check (lowAligned && lowExact, "low latency, all six orders: aligned with every section on, bit-exact with them off");
+            check (lowAligned && lowExact, "low latency, both orders: aligned with the sections on, bit-exact with them off");
         }
 
         // ---- Switching the mode while a tone plays: fade out (10 ms), switch, wait until the new
@@ -630,7 +977,7 @@ int main (int argc, char** argv)
                 return l;
             };
 
-            // Every section off: the output is the input delayed by the latency of the moment, bit for
+            // Both sections off: the output is the input delayed by the latency of the moment, bit for
             // bit, except while the switch is muted.
             std::vector<int> lat;
             const auto off = run (allOff(), lat);
@@ -669,8 +1016,8 @@ int main (int argc, char** argv)
                        + juce::String (muteLowMs, 1) + " ms (to " + juce::String (latLow) + " samples) and "
                        + juce::String (muteNormalMs, 1) + " ms (to " + juce::String (latNormal) + " samples)");
 
-            // Every section on: no click, and the tone comes back at the level of a fresh start in that mode
-            dsp::EngineParams on;   // tube, tape and codec
+            // Both sections on: no click, and the tone comes back at the level of a fresh start in that mode
+            dsp::EngineParams on;   // cassette and codec
             const auto y = run (on, lat);
             double steady = 0.0, during = 0.0;
 
@@ -685,7 +1032,7 @@ int main (int argc, char** argv)
                     during = std::max (during, d);
             }
 
-            check (during < 1.5 * steady, "switching with every section on: largest step between samples " + juce::String (during, 4)
+            check (during < 1.5 * steady, "switching with both sections on: largest step between samples " + juce::String (during, 4)
                                               + " (steady tone " + juce::String (steady, 4) + "): no click");
 
             const int win = (int) (0.4 * fs);
@@ -698,6 +1045,7 @@ int main (int argc, char** argv)
                        + db (afterLow - freshLow, 3) + ", " + db (afterNormal - freshNormal, 3) + ")");
         }
     }
+
 
     //==========================================================================
     std::printf ("\n3. Codec rate control: the coded frames use the bit rate that was asked for\n");
@@ -763,6 +1111,25 @@ int main (int argc, char** argv)
         const double pass = 10.0 * std::log10 (bandPower (Pout, fs, 200.0, 4000.0) / bandPower (Pin, fs, 200.0, 4000.0));
         check (stop < -60.0, "white noise at 128 kbit/s: nothing is sent above the 17 kHz lowpass (" + db (stop) + " at 17.8 - 23 kHz)");
         check (std::abs (pass) < 1.0, "... while 200 Hz - 4 kHz keeps its level (" + db (pass, 2) + ")");
+
+        // The display: what the decoder gets back of each band, next to what came in
+        auto bandSum = [&r] (const std::vector<double>& power, double lo, double hi)
+        {
+            double sum = 0.0;
+
+            for (size_t b = 0; b + 1 < r.edgeHz.size(); ++b)
+                if (r.edgeHz[b] >= lo && r.edgeHz[b + 1] <= hi)
+                    sum += power[b];
+
+            return sum;
+        };
+
+        const double shownPass = 10.0 * std::log10 (bandSum (r.decodedPower, 200.0, 4000.0) / bandSum (r.signalPower, 200.0, 4000.0));
+        // The bands that lie wholly above the 17 kHz lowpass
+        const double shownStop = 10.0 * std::log10 (bandSum (r.decodedPower, 17000.0, 0.5 * fs) / bandSum (r.signalPower, 17000.0, 0.5 * fs) + 1.0e-30);
+        check (std::abs (shownPass - pass) < 0.5 && shownStop < -100.0,
+               "the display's decoded level per band: " + db (shownPass, 2) + " re the input at 200 Hz - 4 kHz (the output: " + db (pass, 2)
+                   + "), " + db (shownStop) + " in the bands above the lowpass");
     }
 
     //==========================================================================
@@ -882,209 +1249,609 @@ int main (int argc, char** argv)
     }
 
     //==========================================================================
-    std::printf ("\n8. Tube (the preamp triodes): level compensation, harmonics and aliasing\n");
+    //==========================================================================
+    std::printf ("\n8. Tapes: maximum output level, treble saturation, response and hiss\n");
     {
         const int n = (int) fs;
-        const auto tone = sine (n, fs, 1000.0, dsp::alignmentRmsDbfs);
-        const char* names[] = { "12AX7", "12AT7", "12AU7" };
-        double worstLevel = 0.0;
-        bool rising = true, evenFirst = true;
 
-        for (int t = 0; t < dsp::numTriodeTypes; ++t)
+        // MOL: the 400 Hz level where the 3rd harmonic of the output reaches 3 %, as the output's level re
+        // the output at the reference level (0 dB = 200 nWb/m). SOL: the 10 kHz output with the input
+        // 30 dB above the reference, re what the gain at -30 dB gives. The studio deck, no hiss.
+        for (auto type : types)
         {
-            juce::String line;
-            double previous = -1.0;
+            const auto& spec = dsp::tapeTypeSpec (type);
 
-            for (double drive : { 0.0, 6.0, 12.0, 18.0, 24.0, 30.0 })
+            auto h3At = [&] (double levelDb, double& outDb)
             {
-                const auto r = runEngine (tone, tone, fs, tubeOnly ((dsp::TubeType) t, drive));
-                double h2 = 0, h3 = 0;
-                const double d = thd (r.L, 1000.0, fs, n / 2, n / 2 - 1, &h2, &h3);
-                const double levelError = rmsDb (r.L, n / 2, n / 2 - 1) - dsp::alignmentRmsDbfs;   // total level, harmonics included
-                worstLevel = std::max (worstLevel, std::abs (levelError));
-                rising = rising && d > previous;
-                previous = d;
+                const auto s = sine (n / 2, fs, 400.0, dsp::alignmentRmsDbfs + levelDb);
+                const auto r = runEngine (s, s, fs, cassetteOnly (type));
+                double h3 = 0.0;
+                thd (r.L, 400.0, fs, n / 4, n / 4 - 1, nullptr, &h3);
+                outDb = toneDb (r.L, 400.0, fs, n / 4, n / 4 - 1);
+                return h3;
+            };
 
-                if (drive <= 12.0)
-                    evenFirst = evenFirst && h2 > h3;
+            double reference = 0.0, out = 0.0, lo = -6.0, hi = 20.0;
+            h3At (0.0, reference);
 
-                line << juce::String (drive, 0) << " dB: " << juce::String (100.0 * d, 2) << " % (" << juce::String (levelError, 2) << ")  ";
+            for (int i = 0; i < 14; ++i)
+            {
+                const double mid = 0.5 * (lo + hi);
+                (h3At (mid, out) < 0.03 ? lo : hi) = mid;
             }
 
-            std::printf ("    %s THD (level error dB)  %s\n", names[t], line.toRawUTF8());
+            h3At (0.5 * (lo + hi), out);
+            const double mol = out - reference;
+
+            const auto big = sine (n / 2, fs, 10000.0, dsp::alignmentRmsDbfs + 30.0);
+            const auto small = sine (n / 2, fs, 10000.0, dsp::alignmentRmsDbfs - 30.0);
+            const double sol = rmsDb (runEngine (big, big, fs, cassetteOnly (type)).L, n / 4, n / 4 - 1)
+                             - rmsDb (runEngine (small, small, fs, cassetteOnly (type)).L, n / 4, n / 4 - 1) - 30.0;
+
+            check (std::abs (mol - spec.molDb) < 0.5 && std::abs (sol - spec.solDb) < 1.0,
+                   juce::String (spec.name) + ": MOL " + db (mol, 2) + " (data " + db (spec.molDb) + ", within 0.5 dB), SOL 10 kHz " + db (sol, 2)
+                       + " (data " + db (spec.solDb) + ", within 1 dB), re 200 nWb/m");
         }
 
-        check (worstLevel < 0.25, "the alignment tone keeps its total level at every drive and tube type (worst " + db (worstLevel, 2) + ")");
-        check (rising, "distortion rises with the drive for all three tubes");
-        check (evenFirst, "up to +12 dB drive the 2nd harmonic is stronger than the 3rd (single-ended triode)");
+        // Treble saturation without aliasing. A saturated tape's harmonics reach far above half the
+        // stage's rate and fold back into the audio band; the tape's magnetisation is passed on as its
+        // mean over each sample (Hysteresis), a lowpass before the sampling. A 9 kHz tone 6 and 12 dB above
+        // the reference level (15 and 21 dB above the tapes' SOL): everything below 20 kHz that is not a
+        // harmonic, re the tone.
+        for (auto type : types)
+        {
+            auto aliasAt = [&] (double levelDb)
+            {
+                const auto s9 = sine (2 * n, fs, 9000.0, dsp::alignmentRmsDbfs + levelDb);
+                return inharmonicDb (runEngine (s9, s9, fs, cassetteOnly (type)).L, fs);
+            };
 
-        const auto hot = runEngine (tone, tone, fs, tubeOnly (dsp::TubeType::t12AX7, 18.0, 1.0));
-        const auto cold = runEngine (tone, tone, fs, tubeOnly (dsp::TubeType::t12AX7, 18.0, -1.0));
-        const auto mid = runEngine (tone, tone, fs, tubeOnly (dsp::TubeType::t12AX7, 18.0, 0.0));
-        const double dh = thd (hot.L, 1000.0, fs, n / 2, n / 2 - 1), dc = thd (cold.L, 1000.0, fs, n / 2, n / 2 - 1), dm = thd (mid.L, 1000.0, fs, n / 2, n / 2 - 1);
-        check (dc > dm, "cold bias (towards cut-off) distorts more than nominal: " + juce::String (100 * dc, 2) + " % vs " + juce::String (100 * dm, 2) + " % (hot: "
-                            + juce::String (100 * dh, 2) + " %)");
+            const double at6 = aliasAt (6.0), at12 = aliasAt (12.0);
+            check (at6 < -60.0 && at12 < -50.0, juce::String (dsp::tapeTypeSpec (type).name) + ", 9 kHz 6 dB above the reference: aliasing " + db (at6)
+                                                     + ", 12 dB above: " + db (at12) + " re the tone (design: below -60 and -50 dB)");
+        }
 
-        // Aliasing: a 9 kHz tone hard into the tube. Only 9 and 18 kHz may come out below 24 kHz.
-        const auto hf = sine ((int) fs, fs, 9000.0, -12.0);
-        const double aliasDb = inharmonicDb (runEngine (hf, hf, fs, tubeOnly (dsp::TubeType::t12AX7, 24.0)).L, fs);
-        check (aliasDb < -70.0, "9 kHz at +24 dB drive: everything that is not a harmonic is " + db (aliasDb) + " re the fundamental (< -70 dB)");
+        // The record and replay equalisation cancel: at a low level every tape has the deck's response
+        {
+            const auto k = sine (n, fs, 1000.0, dsp::alignmentRmsDbfs - 30.0);
+            double ref[3] = {}, worst = 0.0;
 
-        const auto silence = Vec ((size_t) n, 0.0f);
-        auto all = tubeOnly (dsp::TubeType::t12AX7, 24.0);
-        all.tapeOn = true;
-        all.codecOn = true;
-        check (peakAbs (runEngine (silence, silence, fs, all).L) < 1.0e-6, "silence in, silence out (tube, tape and codec on, no hiss)");
+            for (int i = 0; i < 3; ++i)
+                ref[i] = rmsDb (runEngine (k, k, fs, cassetteOnly (types[i])).L, n / 2, n / 2 - 1);
+
+            for (double f : { 40.0, 100.0, 4000.0, 10000.0, 16000.0 })
+            {
+                const auto t = sine (n, fs, f, dsp::alignmentRmsDbfs - 30.0);
+                double first = 0.0;
+
+                for (int i = 0; i < 3; ++i)
+                {
+                    const double rel = rmsDb (runEngine (t, t, fs, cassetteOnly (types[i])).L, n / 2, n / 2 - 1) - ref[i];
+
+                    if (i == 0)
+                        first = rel;
+                    else
+                        worst = std::max (worst, std::abs (rel - first));
+                }
+            }
+
+            check (worst < 0.2, "at -30 dB the three tapes give the same response, 40 Hz - 16 kHz (within " + db (worst, 3) + "): the equalisation cancels");
+        }
+
+        // Hiss: the level is set in dBFS; the replay equalisation colours it
+        {
+            const auto silence = Vec ((size_t) (2 * fs), 0.0f);
+            double worstLevel = 0.0;
+            std::vector<double> spectra[3];
+            int k = 0;
+
+            for (auto type : types)
+            {
+                auto p = cassetteOnly (type, 0.0, dsp::Deck::studio);
+                p.tape.hissDb = -60.0;
+                const auto r = runEngine (silence, silence, fs, p);
+                worstLevel = std::max (worstLevel, std::abs (rmsDb (r.L, (int) fs / 2) + 60.0));
+                spectra[k++] = powerSpectrum (r.L, (int) fs / 2, (int) (1.5 * fs) - 1, 13);
+            }
+
+            check (worstLevel < 1.0, "hiss set to -60 dBFS measures -60 dBFS with every tape (within " + db (worstLevel, 2) + ")");
+
+            auto tilt = [&] (const std::vector<double>& P) { return 10.0 * std::log10 (bandPower (P, fs, 9500.0, 10500.0) / bandPower (P, fs, 950.0, 1050.0)); };
+            const double measured = tilt (spectra[0]) - tilt (spectra[1]);
+            const double expected = (dsp::TapeStage::hissShapeDb (dsp::TapeType::typeI, 10000.0) - dsp::TapeStage::hissShapeDb (dsp::TapeType::typeI, 1000.0))
+                                  - (dsp::TapeStage::hissShapeDb (dsp::TapeType::typeII, 10000.0) - dsp::TapeStage::hissShapeDb (dsp::TapeType::typeII, 1000.0));
+            const double metal = tilt (spectra[2]) - tilt (spectra[1]);
+            check (std::abs (measured - expected) < 1.0 && std::abs (metal) < 0.5,
+                   "Type I hiss is " + db (measured, 1) + " brighter at 10 kHz than Type II (replay 120 against 70 us: " + db (expected, 1)
+                       + "); Type IV the same as Type II (" + db (metal, 2) + ")");
+
+            // Recording hotter raises the music on the tape (by a little less than the record level, as the
+            // tape compresses) and the output is compensated for it, so the hiss falls by as much.
+            auto p = cassetteOnly (dsp::TapeType::typeI, 0.0, dsp::Deck::home);
+            p.tape.hissDb = -60.0;
+            const double h0 = rmsDb (runEngine (silence, silence, fs, p).L, (int) fs / 2);
+            p.tape.driveDb = 6.0;
+            const double h6 = rmsDb (runEngine (silence, silence, fs, p).L, (int) fs / 2);
+            const double rise = dsp::gainToDb (dsp::TapeStage::toneInfo (dsp::TapeType::typeI, 0.0, 0.0).comp
+                                               / dsp::TapeStage::toneInfo (dsp::TapeType::typeI, 6.0, 0.0).comp);
+            check (std::abs (h0 - h6 - rise) < 0.05, "REC LEVEL +6 dB: the hiss falls by " + db (h0 - h6, 2) + ", as much as the reference tone rises on the tape ("
+                                                         + db (rise, 2) + ")");
+        }
+
+        // Rec level and bias
+        {
+            const auto tone = sine (n, fs, 1000.0, dsp::alignmentRmsDbfs);
+            double previous = 0.0;
+            bool rising = true;
+            juce::String line;
+
+            for (double drive : { 0.0, 4.0, 8.0, 12.0 })
+            {
+                const double d = thd (runEngine (tone, tone, fs, cassetteOnly (dsp::TapeType::typeI, drive)).L, 1000.0, fs, n / 2, n / 2 - 1);
+                rising = rising && d > previous;
+                previous = d;
+                line << juce::String (drive, 0) << " dB: " << juce::String (100.0 * d, 2) << " %   ";
+            }
+
+            std::printf ("    Type I, 1 kHz reference tone, THD at REC LEVEL  %s\n", line.toRawUTF8());
+            check (rising, "the distortion rises with the record level");
+
+            const auto t6 = sine (n, fs, 1000.0, dsp::alignmentRmsDbfs + 6.0);
+            double d[3];
+            const double biases[3] = { -1.0, 0.0, 1.0 };
+
+            for (int i = 0; i < 3; ++i)
+                d[i] = thd (runEngine (t6, t6, fs, cassetteOnly (dsp::TapeType::typeI, 0.0, dsp::Deck::studio, biases[i])).L, 1000.0, fs, n / 2, n / 2 - 1);
+
+            check (d[0] > d[1] && d[1] > d[2], "+6 dB: under-bias distorts most, over-bias least (" + juce::String (100 * d[0], 2) + " / " + juce::String (100 * d[1], 2) + " / "
+                                                   + juce::String (100 * d[2], 2) + " %)");
+
+            const double over = dsp::TapeStage::responseDb (dsp::Deck::studio, 1.0, 10000.0) - dsp::TapeStage::responseDb (dsp::Deck::studio, 0.0, 10000.0);
+            const double under = dsp::TapeStage::responseDb (dsp::Deck::studio, -1.0, 10000.0) - dsp::TapeStage::responseDb (dsp::Deck::studio, 0.0, 10000.0);
+            check (over < -2.0 && under > 0.5, "10 kHz: over-bias " + db (over) + ", under-bias " + db (under) + " (over-biasing erases short wavelengths)");
+
+            // The output is compensated for the record level and the bias (by a table of the reference tone,
+            // simulated once with the full model): the reference tone comes out at the level it went in, on
+            // every tape and every deck.
+            {
+                const int m = n / 2;
+                const auto shortTone = sine (m, fs, 1000.0, dsp::alignmentRmsDbfs);
+                double worst = 0.0;
+                juce::String worstCase;
+                int cases = 0;
+
+                auto measure = [&] (dsp::TapeType type, double drive, dsp::Deck deck, double bias)
+                {
+                    const auto r = runEngine (shortTone, shortTone, fs, cassetteOnly (type, drive, deck, bias));
+                    const double e = rmsDb (r.L, m / 2, m / 2 - 1) - dsp::alignmentRmsDbfs;
+                    ++cases;
+
+                    if (std::abs (e) > worst)
+                    {
+                        worst = std::abs (e);
+                        worstCase = juce::String (dsp::tapeTypeSpec (type).name) + ", " + juce::String (drive, 0) + " dB, bias "
+                                    + juce::String (juce::roundToInt (100 * bias)) + " %, " + dsp::deckSpec (deck).name + ": " + db (e, 2);
+                    }
+                };
+
+                for (const auto type : { dsp::TapeType::typeI, dsp::TapeType::typeII, dsp::TapeType::typeIV })
+                {
+                    for (const double drive : { -12.0, -6.0, 0.0, 6.0, 12.0, 18.0, 24.0 })
+                        for (const double bias : { -1.0, 0.0, 1.0 })
+                            measure (type, drive, dsp::Deck::home, bias);
+
+                    measure (type, 0.0, dsp::Deck::studio, 0.0);
+                    measure (type, 0.0, dsp::Deck::portable, 0.0);
+                }
+
+                check (worst < 0.05, "REC LEVEL -12 to +24 dB, BIAS -100 to +100 %, every tape and deck: the reference tone keeps its level within "
+                                        + db (worst, 2) + " (" + juce::String (cases) + " cases; the largest: " + worstCase + ")");
+
+                // Copies: each generation is aligned for a clean tone at the reference level. A tone recorded hot
+                // comes off the tape with rounded peaks, so the next copy saturates it less and it comes out a
+                // little louder with every copy (the total RMS: the transports' flutter spreads the tone).
+                juce::String line;
+                std::array<double, 6> at0 {}, at6 {};
+
+                for (int g = 1; g <= 5; ++g)
+                {
+                    for (const double drive : { 0.0, 6.0 })
+                    {
+                        auto pg = cassetteOnly (dsp::TapeType::typeI, drive, dsp::Deck::home);
+                        pg.tape.generations = g;
+                        const auto r = runEngine (shortTone, shortTone, fs, pg);
+                        (drive > 0.0 ? at6 : at0)[(size_t) g] = rmsDb (r.L, m / 2, m / 2 - 1) - dsp::alignmentRmsDbfs;
+                    }
+
+                    line << juce::String (g) << ": " << db (at0[(size_t) g], 2) << " / " << db (at6[(size_t) g], 2) << "   ";
+                }
+
+                std::printf ("    Type I, home deck, the reference tone after each generation at REC LEVEL 0 / +6 dB  %s\n", line.toRawUTF8());
+                bool growing = true;
+
+                for (int g = 2; g <= 5; ++g)
+                    growing = growing && at6[(size_t) g] > at6[(size_t) g - 1];
+
+                check (std::abs (at0[1]) < 0.05 && std::abs (at0[5]) < 0.15 && growing && at6[5] < 0.6,
+                       "copies at REC LEVEL 0 dB keep the reference tone within 0.15 dB up to the 5th generation (" + db (at0[5], 2)
+                           + "); recorded 6 dB hot, each copy saturates the rounded tone less (5th: " + db (at6[5], 2) + ")");
+            }
+        }
     }
 
     //==========================================================================
-    std::printf ("\n9. Tape: reproduce response, maximum output level, bias and hiss\n");
+    std::printf ("\n9. Decks: frequency response and wow & flutter\n");
     {
         const int n = (int) fs;
-        const char* speedNames[] = { "1 7/8", "3 3/4", "7 1/2", "15", "30" };
 
-        for (int sp : { 2, 3, 4 })
+        // The response at -30 dB: 3 dB down at the deck's limits, as designed
+        for (auto deck : decks)
         {
-            double worst = 0.0;
+            const auto& spec = dsp::deckSpec (deck);
+            const auto k = sine (n, fs, 1000.0, dsp::alignmentRmsDbfs - 30.0);
+            const double ref = rmsDb (runEngine (k, k, fs, cassetteOnly (dsp::TapeType::typeI, 0.0, deck)).L, n / 2, n / 2 - 1);
+            double worst = 0.0, atLow = 0.0, atHigh = 0.0;
             juce::String line;
 
-            for (double f : { 40.0, 63.0, 100.0, 250.0, 1000.0, 4000.0, 8000.0, 12500.0, 16000.0, 20000.0 })
+            for (double f : { spec.lowHz, 63.0, 100.0, 250.0, 4000.0, 8000.0, spec.highHz })
             {
-                const auto t = sine (n, fs, f, -36.0);
-                const auto r = runEngine (t, t, fs, tapeOnly ((dsp::TapeSpeed) sp, 0.0));
-                const double measured = toneDb (r.L, f, fs, n / 2, n / 2 - 1) + 36.0;
-                const double expected = dsp::TapeStage::reproduceResponseDb ((dsp::TapeSpeed) sp, 0.0, f);
-                worst = std::max (worst, std::abs (measured - expected));
+                const auto t = sine (n, fs, f, dsp::alignmentRmsDbfs - 30.0);
+                const double measured = rmsDb (runEngine (t, t, fs, cassetteOnly (dsp::TapeType::typeI, 0.0, deck)).L, n / 2, n / 2 - 1) - ref;
+                worst = std::max (worst, std::abs (measured - dsp::TapeStage::responseDb (deck, 0.0, f)));
+
+                if (dsp::exactly (f, spec.lowHz)) atLow = measured;
+                if (dsp::exactly (f, spec.highHz)) atHigh = measured;
+
                 line << juce::String (f >= 1000.0 ? f / 1000.0 : f, f >= 1000.0 ? 1 : 0) << (f >= 1000.0 ? "k" : "") << ": " << juce::String (measured, 1) << "  ";
             }
 
-            std::printf ("    %s ips  %s\n", speedNames[sp], line.toRawUTF8());
-            check (worst < 1.0, juce::String (speedNames[sp]) + " ips at -18 dB re alignment: response within " + db (worst, 2) + " of the design curve (< 1 dB)");
+            std::printf ("    %-8s %s\n", spec.name, line.toRawUTF8());
+            check (std::abs (atLow + 3.0) < 0.5 && std::abs (atHigh + 3.0) < 0.5 && worst < 0.5,
+                   juce::String (spec.name) + ": " + db (atLow, 2) + " at " + juce::String (spec.lowHz, 0) + " Hz and " + db (atHigh, 2) + " at "
+                       + juce::String (spec.highHz / 1000.0, 0) + " kHz (data: -3 dB), the design curve within " + db (worst, 2));
         }
 
-        // MOL: the level where the 1 kHz tone reaches 3 % THD
-        auto molOf = [&] (dsp::TapeSpeed sp, double bias)
+        // Wow & flutter, measured as a meter does (IEC 60386): the speed of a 3150 Hz tone, weighted
+        const double seconds = quick ? 12.0 : 24.0;
+        auto speedRun = [&] (dsp::Deck deck, double wow, double flutter, int generations)
         {
-            double previousDrive = -12.0, previousThd = 0.0;
-
-            for (double level = -12.0; level <= 24.0; level += 1.0)
-            {
-                const auto t = sine (n / 2, fs, 1000.0, dsp::alignmentRmsDbfs);
-                const auto r = runEngine (t, t, fs, tapeOnly (sp, level, bias));
-                const double d = thd (r.L, 1000.0, fs, n / 4, n / 4 - 1);
-
-                if (d >= 0.03)
-                {
-                    const double frac = (0.03 - previousThd) / std::max (1e-9, d - previousThd);
-                    return previousDrive + frac * (level - previousDrive);
-                }
-
-                previousDrive = level;
-                previousThd = d;
-            }
-
-            return 99.0;
-        };
-
-        const double mol = molOf (dsp::TapeSpeed::ips15, 0.0);
-        check (mol > 6.0 && mol < 12.0, "15 ips, nominal bias: 3 % THD at " + juce::String (mol, 1) + " dB above the alignment level (MOL of professional tape: +6 ... +12 dB)");
-
-        const auto t6 = sine (n, fs, 1000.0, dsp::alignmentRmsDbfs + 6.0);
-        double d[3];
-        const double biases[3] = { -1.0, 0.0, 1.0 };
-
-        for (int i = 0; i < 3; ++i)
-            d[i] = thd (runEngine (t6, t6, fs, tapeOnly (dsp::TapeSpeed::ips15, 0.0, biases[i])).L, 1000.0, fs, n / 2, n / 2 - 1);
-
-        check (d[0] > d[1] && d[1] > d[2], "+6 dB: under-bias distorts most, over-bias least (" + juce::String (100 * d[0], 2) + " / " + juce::String (100 * d[1], 2) + " / "
-                                               + juce::String (100 * d[2], 2) + " %)");
-
-        const double tiltOver = dsp::TapeStage::reproduceResponseDb (dsp::TapeSpeed::ips15, 1.0, 10000.0);
-        const double tiltUnder = dsp::TapeStage::reproduceResponseDb (dsp::TapeSpeed::ips15, -1.0, 10000.0);
-        check (tiltOver < -2.0 && tiltUnder > 0.5, "10 kHz: over-bias " + db (tiltOver) + ", under-bias " + db (tiltUnder) + " (over-biasing erases short wavelengths)");
-
-        const auto silence = Vec ((size_t) (2 * fs), 0.0f);
-        auto hiss = tapeOnly (dsp::TapeSpeed::ips15, 0.0);
-        hiss.tape.hissDb = -60.0;
-        const double h0 = rmsDb (runEngine (silence, silence, fs, hiss).L, (int) fs / 2);
-        hiss.tape.driveDb = 6.0;
-        const double h6 = rmsDb (runEngine (silence, silence, fs, hiss).L, (int) fs / 2);
-        check (std::abs (h0 + 60.0) < 1.0, "hiss set to -60 dBFS measures " + db (h0, 2));
-        check (h6 < h0 - 3.0, "recording 6 dB hotter lowers the hiss relative to the music: " + db (h6, 2));
-
-        // Wow & flutter: speed deviation of a 3150 Hz tone (the IEC 60386 test frequency), and how far
-        // the delay was moved (the largest offset, its design bound and what the delay can hold)
-        struct Transport { double deviation = 0.0, wowApplied = 0.0, peakOffset = 0.0, bound = 0.0, room = 0.0; };
-
-        auto transport = [&] (double wow, double flutter, bool low)
-        {
-            const auto t = sine ((int) (12 * fs), fs, 3150.0, -24.0);
-            auto p = tapeOnly (dsp::TapeSpeed::ips15, -6.0);
+            const auto t = sine ((int) (seconds * fs), fs, 3150.0, dsp::alignmentRmsDbfs - 6.0);
+            auto p = cassetteOnly (dsp::TapeType::typeI, 0.0, deck);
             p.tape.wow = wow;
             p.tape.flutter = flutter;
+            p.tape.generations = generations;
+            const auto r = runEngine (t, t, fs, p);
+            return speedStats (speedOf (r.L, fs), fs, (int) (2.0 * fs), (int) r.L.size() - (int) (0.1 * fs));
+        };
+
+        for (auto deck : decks)
+        {
+            const auto s = speedRun (deck, 0.0, 0.0, 1);
+            const double spec = dsp::deckSpec (deck).wowFlutterWrms;
+            check (std::abs (s.weightedRms / spec - 1.0) < 0.1, juce::String (dsp::deckSpec (deck).name) + ": wow & flutter " + juce::String (100.0 * s.weightedRms, 3)
+                                                                   + " % WRMS (data " + juce::String (100.0 * spec, 3) + " %, within 10 %)");
+        }
+
+        {
+            const auto one = speedRun (dsp::Deck::home, 0.0, 0.0, 1), three = speedRun (dsp::Deck::home, 0.0, 0.0, 3);
+            check (std::abs (three.weightedRms / one.weightedRms / std::sqrt (3.0) - 1.0) < 0.15,
+                   "a 3rd generation adds two more transports: " + juce::String (100.0 * three.weightedRms, 3) + " % WRMS, "
+                       + juce::String (three.weightedRms / one.weightedRms, 2) + " times the original (square root of 3: 1.73, within 15 %)");
+        }
+
+        {
+            const auto base = speedRun (dsp::Deck::studio, 0.0, 0.0, 1), wow = speedRun (dsp::Deck::studio, 0.2, 0.0, 1);
+            const double target = dsp::TapeTuning::wowDeviation (0.2);
+            check (wow.wowPeak > 0.5 * target && wow.wowPeak < 1.25 * target && base.wowPeak < 0.25 * target,
+                   "WOW 20 %: slow speed deviation " + juce::String (100 * wow.wowPeak, 3) + " % peak (design " + juce::String (100 * target, 3)
+                       + " %; without it " + juce::String (100 * base.wowPeak, 3) + " %)");
+
+            const auto flutter = speedRun (dsp::Deck::studio, 0.0, 0.5, 1);
+            const double expected = dsp::TapeStage::weightedRms (0.0, dsp::TapeStage::deckFlutterDeviation (dsp::Deck::studio) + dsp::TapeTuning::flutterDeviation (0.5));
+            check (std::abs (flutter.weightedRms / expected - 1.0) < 0.1, "FLUTTER 50 % on the studio deck: " + juce::String (100.0 * flutter.weightedRms, 3)
+                                                                             + " % WRMS (design " + juce::String (100.0 * expected, 3) + " %)");
+        }
+
+        // How far the delay moves: the largest offset, its design bound and what the delay holds
+        struct Transport
+        {
+            double wow = 0.0, flutter = 0.0, peakOffset = 0.0, room = 0.0;
+            double bound() const { return dsp::WowFlutter::wowSpan() * wow + dsp::WowFlutter::flutterSpan() * flutter; }
+        };
+
+        auto transport = [&] (double wow, double flutter, bool low, int generations = 1, dsp::Deck deck = dsp::Deck::portable)
+        {
+            const auto t = sine ((int) (8 * fs), fs, 3150.0, -24.0);
+            auto p = cassetteOnly (dsp::TapeType::typeI, -6.0, deck);
+            p.tape.wow = wow;
+            p.tape.flutter = flutter;
+            p.tape.generations = generations;
             p.lowLatency = low;
             Transport res;
-            const auto r = runEngine (t, t, fs, p, 512, {}, nullptr, [&res] (dsp::Engine& e)
+            runEngine (t, t, fs, p, 512, {}, nullptr, [&res] (dsp::Engine& e)
             {
                 auto& st = e.tape.stage;
-                res.wowApplied = st.getWowDeviation();
+                res.wow = st.getWowDeviation();
+                res.flutter = st.getFlutterDeviation();
                 res.peakOffset = st.takePeakOffset();
-                res.bound = dsp::WowFlutter::wowSpan() * st.getWowDeviation() + dsp::WowFlutter::flutterSpan() * st.getFlutterDeviation();
                 res.room = (st.getDelaySamples() - 4) / st.getSampleRate();
             });
-            std::vector<double> zc;
-
-            // From 1 s (settled) to 50 ms before the end: where the transport runs ahead, the last
-            // milliseconds of the output read past the end of the tone.
-            for (size_t i = (size_t) fs; i + 1 < r.L.size() - (size_t) (0.05 * fs); ++i)
-                if (r.L[i] <= 0.0f && r.L[i + 1] > 0.0f)
-                    zc.push_back ((double) i + r.L[i] / (double) (r.L[i] - r.L[i + 1]));
-
-            double worst = 0.0;
-            const int W = 8;
-
-            for (size_t k = 0; k + W < zc.size(); ++k)
-                worst = std::max (worst, std::abs (W * fs / (zc[k + W] - zc[k]) / 3150.0 - 1.0));
-
-            res.deviation = worst;
             return res;
         };
 
-        const double still = transport (0.0, 0.0, false).deviation;
-        const auto small = transport (0.2, 0.0, false);
-        const double wow = small.deviation;
-        const double target = dsp::TapeTuning::maxWow * 0.04;
-        check (still < 1.0e-4, "no wow or flutter: speed constant to " + juce::String (100 * still, 4) + " %");
-        check (wow > 0.5 * target && wow < 1.25 * target, "wow 20 %: peak speed deviation " + juce::String (100 * wow, 3) + " % (design " + juce::String (100 * target, 3) + " %)");
+        auto ms = [] (double seconds, int decimals = 2) { return juce::String (1000.0 * seconds, decimals) + " ms"; };
 
         const auto full = transport (1.0, 1.0, false);
-        check (full.bound < full.room && full.peakOffset <= full.bound, "wow and flutter 100 %: the delay moves at most " + juce::String (1000 * full.bound, 2)
-                                                                              + " ms (reached " + juce::String (1000 * full.peakOffset, 2) + " ms) of the "
-                                                                              + juce::String (1000 * full.room, 2) + " ms it holds");
+        check (full.bound() < full.room && full.peakOffset <= full.bound(), "portable deck, wow and flutter 100 %: the delay moves at most " + ms (full.bound())
+                                                                                + " (reached " + ms (full.peakOffset) + ") of the " + ms (full.room) + " it holds");
 
         // Low latency: a 1.5 ms delay. The wow is limited softly to what it can hold; below the knee
         // (70 % of the limit) it is untouched.
-        const auto lowSmall = transport (0.2, 0.0, true);
-        check (std::equal_to<double>() (lowSmall.wowApplied, small.wowApplied) && std::abs (lowSmall.deviation - wow) < 0.05 * wow,
-               "low latency, wow 20 %: unchanged (" + juce::String (100 * lowSmall.deviation, 3) + " % peak speed deviation)");
+        const auto small = transport (0.2, 0.0, false), lowSmall = transport (0.2, 0.0, true);
+        check (dsp::exactly (lowSmall.wow, small.wow), "low latency, wow 20 %: unchanged (" + juce::String (100 * lowSmall.wow, 3) + " % peak)");
 
-        const auto lowWow = transport (1.0, 0.0, true);
         const auto lowFull = transport (1.0, 1.0, true);
-        check (lowWow.deviation < 0.006 && lowFull.bound < lowFull.room && lowFull.peakOffset <= lowFull.bound,
-               "low latency, wow 100 %: limited to " + juce::String (100 * lowWow.wowApplied, 2) + " % (measured " + juce::String (100 * lowWow.deviation, 2)
-                   + " % peak); with flutter 100 % the delay moves at most " + juce::String (1000 * lowFull.bound, 3) + " ms (reached "
-                   + juce::String (1000 * lowFull.peakOffset, 3) + " ms) of the " + juce::String (1000 * lowFull.room, 3) + " ms it holds");
+        check (lowFull.wow < 0.006 && lowFull.bound() < lowFull.room && lowFull.peakOffset <= lowFull.bound(),
+               "low latency, wow and flutter 100 %: the wow is limited to " + juce::String (100 * lowFull.wow, 2) + " %; the delay moves at most "
+                   + ms (lowFull.bound(), 3) + " (reached " + ms (lowFull.peakOffset, 3) + ") of the " + ms (lowFull.room, 3) + " it holds");
+
+        // The limit is what the delay holds after the flutter (the deck's own and the control's), so it
+        // depends on both: the steadier the deck and the less flutter, the more wow fits.
+        {
+            juce::String limits;
+            double lowest = 1.0, highest = 0.0;
+            bool held = true;
+
+            for (const auto deck : { dsp::Deck::studio, dsp::Deck::home, dsp::Deck::portable })
+            {
+                limits << "  " << dsp::deckSpec (deck).name << ":";
+
+                for (const double fl : { 0.0, 1.0 })
+                {
+                    const auto r = transport (1.0, fl, true, 1, deck);
+                    lowest = std::min (lowest, r.wow);
+                    highest = std::max (highest, r.wow);
+                    held = held && r.bound() < r.room && r.peakOffset <= r.bound();
+                    limits << " " << juce::String (100 * r.wow, 2) << " %" << (fl > 0.0 ? "" : " /");
+                }
+            }
+
+            std::printf ("    low latency, wow 100 %%, flutter 0 / 100 %%:%s\n", limits.toRawUTF8());
+            check (held && lowest > 0.003 && highest < 0.005,
+                   "low latency, wow 100 %: limited to " + juce::String (100 * lowest, 2) + " - " + juce::String (100 * highest, 2)
+                       + " % peak by the deck and the flutter, and the delay holds it every time");
+        }
+
+        // Copies: every generation adds a transport. They run independently, so together they move the
+        // delay by about the square root of their number times one of them; each one's wow is limited so
+        // that this fits.
+        const auto copies = transport (1.0, 1.0, false, 5);
+        const double together = std::sqrt (5.0) * copies.bound();
+        check (copies.wow < full.wow && together < copies.room && std::sqrt (5.0) * copies.wow > full.wow,
+               "5th generation, wow 100 %: each transport's wow is limited to " + juce::String (100 * copies.wow, 2) + " %, so the five (the square root of 5 times one: "
+                   + ms (together) + ") fit the " + ms (copies.room) + " the delay holds, and together they still sway more than one transport at "
+                   + juce::String (100 * full.wow, 2) + " %");
     }
 
     //==========================================================================
-    std::printf ("\n10. Robustness and repeatability\n");
+    std::printf ("\n10. Azimuth, wear and generations\n");
+    {
+        const int n = (int) fs;
+
+        // Azimuth: the loss across the track (a sinc) and the time offset between the tracks
+        {
+            double worst = 0.0;
+            juce::String line;
+
+            for (double arcmin : { 5.0, 10.0, 15.0 })
+                for (double f : { 5000.0, 10000.0 })
+                {
+                    const auto t = sine (n, fs, f, dsp::alignmentRmsDbfs - 30.0);
+                    auto p = cassetteOnly();
+                    const double flat = rmsDb (runEngine (t, t, fs, p).L, n / 2, n / 2 - 1);
+                    p.tape.azimuthArcmin = arcmin;
+                    const double tilted = rmsDb (runEngine (t, t, fs, p).L, n / 2, n / 2 - 1) - flat;
+                    const double expected = dsp::TapeStage::azimuthLossDb (arcmin, f);
+                    worst = std::max (worst, std::abs (tilted - expected));
+                    line << juce::String (arcmin, 0) << "' " << juce::String (f / 1000.0, 0) << "k: " << juce::String (tilted, 2) << " (" << juce::String (expected, 2) << ")  ";
+                }
+
+            std::printf ("    azimuth loss, measured (formula)  %s\n", line.toRawUTF8());
+            check (worst < 0.5, "azimuth error 5 - 15': the treble loss follows sin(x)/x with x = pi w tan(theta) / lambda, w = 0.6 mm (within " + db (worst, 2) + ")");
+
+            // The offset between the tracks. The azimuth wanders by 0.5' RMS, slowly, so a larger angle and
+            // a few seconds of tone.
+            const int len = 5 * n, from = n, span = 4 * n - 1;
+            const auto t = sine (len, fs, 2000.0, dsp::alignmentRmsDbfs - 20.0);
+            auto p = cassetteOnly();
+            p.tape.azimuthArcmin = 20.0;
+            const auto r = runEngine (t, t, fs, p);
+            const auto pl = tonePhasor (r.L, 2000.0, fs, from, span), pr = tonePhasor (r.R, 2000.0, fs, from, span);
+            const double dt = std::arg (pr / pl) / (dsp::twoPi * 2000.0);
+            const double expectedDt = dsp::TapeStage::azimuthDelaySeconds (20.0);
+            check (std::abs (dt / expectedDt - 1.0) < 0.05, "azimuth +20': the left track lags the right by " + juce::String (1.0e6 * dt, 1)
+                                                               + " us (d tan(theta) / v with d = 0.9 mm: " + juce::String (1.0e6 * expectedDt, 1) + " us)");
+
+            // Summed to mono, the offset cancels the frequency whose half period it is
+            const double null = 0.5 / expectedDt;
+            const auto tn = sine (len, fs, null, dsp::alignmentRmsDbfs - 20.0);
+            const auto rn = runEngine (tn, tn, fs, p);
+            Vec mono (rn.L.size());
+
+            for (size_t i = 0; i < mono.size(); ++i)
+                mono[i] = 0.5f * (rn.L[i] + rn.R[i]);
+
+            const double dip = rmsDb (mono, from, span) - rmsDb (rn.L, from, span);
+            check (dip < -20.0, "azimuth +20', summed to mono: " + juce::String (null / 1000.0, 2) + " kHz falls " + db (dip, 1) + " (a comb filter)");
+        }
+
+        // Wear: the spacing loss of the model against the exact formula, then the tape in the engine
+        {
+            double worst = 0.0;
+
+            for (double spacing : { 0.1e-6, 0.5e-6, 2.0e-6 })
+                for (double f = 50.0; f < 20000.0; f *= 1.05)
+                {
+                    const double exact = dsp::TapeStage::spacingLossDb (spacing, f);
+
+                    if (exact < -12.0)
+                        break;
+
+                    const double fc = dsp::TapeStage::spacingCutoffHz (spacing);
+                    const double model = -10.0 * std::log10 (1.0 + (f / fc) * (f / fc));
+                    worst = std::max (worst, std::abs (model - exact));
+                }
+
+            check (worst < 0.7, "spacing loss 54.6 d / lambda dB (Wallace) as a first-order lowpass: within " + db (worst, 2) + " down to -12 dB");
+
+            const int len = (int) ((quick ? 20.0 : 30.0) * fs);
+            const auto t = sine (len, fs, 10000.0, dsp::alignmentRmsDbfs - 30.0);
+            auto p = cassetteOnly();
+            const auto clean = runEngine (t, t, fs, p);
+            p.tape.wear = 1.0;
+            const auto worn = runEngine (t, t, fs, p);
+            const int win = (int) (0.01 * fs);
+            std::vector<double> levels;
+
+            for (int s = (int) fs; s + win < len - (int) (0.1 * fs); s += win)
+                levels.push_back (rmsDb (worn.L, s, win) - rmsDb (clean.L, s, win));
+
+            auto sorted = levels;
+            std::sort (sorted.begin(), sorted.end());
+            const double median = sorted[sorted.size() / 2];
+            int events = 0;
+            bool inside = false;
+
+            for (const double l : levels)
+            {
+                const bool down = l < median - 3.0;
+                events += down && ! inside ? 1 : 0;
+                inside = down;
+            }
+
+            const double rate = events / (levels.size() * 0.01);
+            const double expected = dsp::TapeStage::spacingLossDb (dsp::TapeTuning::maxWearSpacing, 10000.0);
+            check (std::abs (median - expected) < 1.0 && rate > 1.0 && rate < 3.0,
+                   "WEAR 100 %: 10 kHz " + db (median, 1) + " (0.5 um spacing: " + db (expected, 1) + "), and " + juce::String (rate, 1)
+                       + " dropouts a second deeper than 3 dB (design: 2 a second)");
+        }
+
+        // Generations: each copy is another record/replay pass
+        {
+            const auto& home = dsp::deckSpec (dsp::Deck::home);
+            const auto k = sine (n, fs, 1000.0, dsp::alignmentRmsDbfs - 30.0), t = sine (n, fs, home.highHz, dsp::alignmentRmsDbfs - 30.0);
+            auto p = cassetteOnly (dsp::TapeType::typeI, 0.0, dsp::Deck::home);
+            p.tape.generations = 3;
+            const double top = rmsDb (runEngine (t, t, fs, p).L, n / 2, n / 2 - 1) - rmsDb (runEngine (k, k, fs, p).L, n / 2, n / 2 - 1);
+            check (std::abs (top + 9.0) < 1.0, "3rd generation on the home deck: " + db (top, 2) + " at " + juce::String (home.highHz / 1000.0, 0)
+                                                   + " kHz (three passes of -3 dB)");
+
+            const auto silence = Vec ((size_t) (2 * fs), 0.0f);
+            p.tape.hissDb = -60.0;
+            p.tape.generations = 1;
+            const double one = rmsDb (runEngine (silence, silence, fs, p).L, (int) fs / 2);
+            p.tape.generations = 3;
+            const double three = rmsDb (runEngine (silence, silence, fs, p).L, (int) fs / 2);
+            check (three - one > 3.0 && three - one < 10.0 * std::log10 (3.0) + 0.2,
+                   "3rd generation: the hiss grows by " + db (three - one, 2) + " (three tapes' hiss, the older ones duller: up to 4.8 dB)");
+        }
+
+        // The Langevin function against the textbook form (and its series near 0, where the textbook form
+        // cancels)
+        {
+            double worstL = 0.0, worstD = 0.0;
+
+            for (double x = -40.0; x <= 40.0; x += 0.0137)
+            {
+                double l, d;
+
+                if (std::abs (x) < 0.1)
+                {
+                    const double x2 = x * x;
+                    l = x * (1.0 / 3.0 - x2 * (1.0 / 45.0 - x2 * (2.0 / 945.0 - x2 * (1.0 / 4725.0 - x2 * 2.0 / 93555.0))));
+                    d = 1.0 / 3.0 - x2 * (1.0 / 15.0 - x2 * (2.0 / 189.0 - x2 * (1.0 / 675.0 - x2 * 2.0 / 10395.0)));
+                }
+                else
+                {
+                    l = 1.0 / std::tanh (x) - 1.0 / x;
+                    d = 1.0 / (x * x) - 1.0 / (std::sinh (x) * std::sinh (x));
+                }
+
+                worstL = std::max (worstL, std::abs (dsp::Hysteresis::langevin (x) - l));
+                worstD = std::max (worstD, std::abs (dsp::Hysteresis::langevinDeriv (x) - d));
+            }
+
+            check (worstL < 1.0e-12 && worstD < 1.0e-12, "the Langevin function coth x - 1/x and its derivative (series below 0.1, one exponential above): within "
+                                                             + juce::String (worstL, 15) + " and " + juce::String (worstD, 15) + " of the textbook form");
+        }
+
+        // The hysteresis solver (adaptive steps) against a solution with steps of 0.002 in field
+        {
+            double worstM = 0.0, worstF1 = 0.0, worstH3 = 0.0;
+            dsp::Hysteresis::Params p;
+            p.c = dsp::TapeStage::reversibility (0.0);
+
+            for (double amp : { 0.5, 1.5, 4.0, 15.0, 60.0 })
+                for (double perCycle : { 12.8, 19.2, 48.0, 192.0 })
+                {
+                    dsp::Hysteresis model;
+                    double m = 0.0, hPrev = 0.0;
+                    const int n = (int) std::lround (6.0 * perCycle), from = (int) std::lround (4.0 * perCycle);
+                    std::complex<double> a1, a3, r1, r3;
+
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const double ph = dsp::twoPi * (i + 1) / perCycle, h = amp * std::sin (ph);
+                        const double y = model.process (h, p);
+                        const double dh = h - hPrev, delta = dh > 0.0 ? 1.0 : -1.0;
+                        const int steps = std::max (1, (int) std::ceil (std::abs (dh) / 0.002));
+                        const double d = dh / steps;
+
+                        for (int k = 0; k < steps; ++k)
+                        {
+                            const double hh = hPrev + k * d;
+                            const double k1 = dsp::Hysteresis::slope (m, hh, delta, p);
+                            const double k2 = dsp::Hysteresis::slope (m + 0.5 * d * k1, hh + 0.5 * d, delta, p);
+                            const double k3 = dsp::Hysteresis::slope (m + 0.5 * d * k2, hh + 0.5 * d, delta, p);
+                            const double k4 = dsp::Hysteresis::slope (m + d * k3, hh + d, delta, p);
+                            m += d * (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0;
+                        }
+
+                        hPrev = h;
+
+                        if (i >= from)
+                        {
+                            worstM = std::max (worstM, std::abs (y - m));
+                            a1 += y * std::polar (1.0, -ph);
+                            a3 += y * std::polar (1.0, -3.0 * ph);
+                            r1 += m * std::polar (1.0, -ph);
+                            r3 += m * std::polar (1.0, -3.0 * ph);
+                        }
+                    }
+
+                    worstF1 = std::max (worstF1, std::abs (dsp::gainToDb (std::abs (a1) / std::abs (r1))));
+                    worstH3 = std::max (worstH3, std::abs ((std::abs (a3) / std::abs (a1)) / (std::abs (r3) / std::abs (r1)) - 1.0));
+                }
+
+            check (worstM < 1.0e-3 && worstF1 < 0.001 && worstH3 < 0.001,
+                   "the hysteresis solver, sines of 0.5 - 60 times the curve's width at 12.8 - 192 samples a cycle: within " + juce::String (worstM, 5)
+                       + " of the saturation of a solution with steps of 0.002, the fundamental within " + db (worstF1, 4) + ", the 3rd harmonic within "
+                       + juce::String (100.0 * worstH3, 3) + " %");
+        }
+    }
+
+    //==========================================================================
+    std::printf ("\n11. Robustness and repeatability\n");
     {
         const auto x = musicLike ((int) (2 * fs), fs, 13, -14.0);
         dsp::EngineParams p;
-        p.tube.driveDb = 12.0;
+        p.tape.driveDb = 8.0;
         p.tape.wow = 0.3;
         p.tape.flutter = 0.3;
         p.tape.hissDb = -70.0;
+        p.tape.wear = 0.6;
+        p.tape.azimuthArcmin = -12.0;
+        p.tape.generations = 2;
         p.codec.bitrateKbps = 64.0;
         p.codec.jitter = 0.5;
         p.codec.packetLoss = 0.1;
@@ -1092,19 +1859,22 @@ int main (int argc, char** argv)
         p.emphasis.highDb = -3.0;
         const auto fixed = runEngine (x, x, fs, p, 512);
         const auto random = runEngine (x, x, fs, p, 0);
-        check (maxDiff (fixed.L, random.L) == 0.0 && maxDiff (fixed.R, random.R) == 0.0, "random block sizes (1 - 1500) give exactly the same output as blocks of 512 (emphasis on)");
+        check (maxDiff (fixed.L, random.L) == 0.0 && maxDiff (fixed.R, random.R) == 0.0, "random block sizes (1 - 1500) give exactly the same output as blocks of 512 (everything on)");
 
         auto wild = [] (int pos, dsp::EngineParams& q)
         {
             const int step = pos / 2400;
-            q.tube.type = (dsp::TubeType) (step % dsp::numTubeTypes);
-            q.tape.speed = (dsp::TapeSpeed) ((step / 2) % 5);
-            q.chain = (step / 3) % dsp::numChainOrders;
+            q.tape.type = (dsp::TapeType) (step % dsp::numTapeTypes);
+            q.tape.deck = (dsp::Deck) ((step / 2) % dsp::numDecks);
+            q.tape.generations = 1 + (step / 3) % 5;
+            q.chain = (step / 5) % dsp::numChainOrders;
             q.codec.blockIndex = step % 5;
-            q.tubeOn = (step % 7) != 0;
+            q.tapeOn = (step % 7) != 0;
             q.codecOn = (step % 11) != 0;
-            q.tube.driveDb = (step * 7) % 36;
+            q.tape.driveDb = (step * 7) % 36 - 12.0;
             q.tape.bias = ((step * 3) % 21) / 10.0 - 1.0;
+            q.tape.wear = ((step * 13) % 11) / 10.0;
+            q.tape.azimuthArcmin = (step * 17) % 61 - 30.0;
             q.emphasis.lowDb = (step * 5) % 25 - 12.0;
             q.emphasis.highDb = 12.0 - (step * 7) % 25;
             q.emphasis.lowHz = 30.0 + (step * 37) % 470;
@@ -1130,16 +1900,17 @@ int main (int argc, char** argv)
             fin = fin && std::isfinite (v);
 
         check (fin, "NaN and infinity in the input are removed before they reach any filter");
+
     }
 
     //==========================================================================
-    std::printf ("\n11. Changing the order, the VU meter, the oscilloscope and the goniometer\n");
+    std::printf ("\n12. Changing the order, the record level meter and the stereo image\n");
     {
         // A new order while a tone plays: a crossfade through the aligned original, never a click
         {
             const auto t = sine ((int) (1.5 * fs), fs, 440.0, dsp::alignmentRmsDbfs);
-            const dsp::EngineParams p;   // all three sections on
-            const auto r = runEngine (t, t, fs, p, 256, [] (int pos, dsp::EngineParams& q) { q.chain = pos < 24000 ? 0 : (pos < 48000 ? 4 : 3); });
+            const dsp::EngineParams p;   // both sections on
+            const auto r = runEngine (t, t, fs, p, 256, [] (int pos, dsp::EngineParams& q) { q.chain = pos < 24000 ? 0 : (pos < 48000 ? 1 : 0); });
             double steady = 0.0, during = 0.0;
 
             for (size_t i = 1; i < r.L.size(); ++i)
@@ -1152,184 +1923,49 @@ int main (int argc, char** argv)
                                               + " (steady tone " + juce::String (steady, 4) + "): no click");
         }
 
-        // VU needle (IEC 60268-17): a sine at the reference level, applied suddenly. 997 Hz rather than
-        // 1 kHz, so the samples fall on every phase of the tone (at 48 kHz, the 48 samples of a 1 kHz
-        // period average |sin| 0.012 dB low, which is the sampling and not the meter).
-        auto stepTest = [&] (double frameSeconds, double& t99, double& peak, double& last)
+        // The record level meter, through the engine: what goes to the tape, 0 dB = 200 nWb/m
         {
-            const auto tone = sine ((int) (2 * fs), fs, 997.0, 0.0);   // RMS 1
-            const int frame = std::max (1, (int) std::lround (frameSeconds * fs));
-            dsp::VuBallistics needle;
-            t99 = -1.0;
-            peak = 0.0;
+            struct Reading { double vu = 0.0, peakDb = 0.0; };
 
-            for (int i = 0; i + frame <= (int) tone.size(); i += frame)
+            auto readMeter = [&] (const dsp::EngineParams& p, double toneDbfs)
             {
-                double u = 0.0;
-
-                for (int k = 0; k < frame; ++k)
-                    u += std::abs ((double) tone[(size_t) (i + k)]) * dsp::pi / (2.0 * std::sqrt (2.0));
-
-                needle.advance (u / frame, frame / fs);
-
-                if (t99 < 0.0 && needle.deflection() >= 0.99)
-                    t99 = (i + frame) / fs;
-
-                peak = std::max (peak, needle.deflection());
-            }
-
-            last = needle.deflection();
-        };
-
-        double t99, peak, last;
-        stepTest (1.0 / fs, t99, peak, last);
-        std::printf ("    needle: damping %.4f, natural frequency %.3f Hz\n", dsp::VuBallistics::damping(), dsp::VuBallistics::naturalFrequency() / dsp::twoPi);
-        check (t99 > 0.27 && t99 < 0.33, "VU needle reaches 99 % of the deflection after " + juce::String (1000.0 * t99, 1) + " ms (IEC 60268-17: 300 ms +- 10 %)");
-        check (peak - 1.0 >= 0.01 && peak - 1.0 <= 0.015, "overshoot " + juce::String (100.0 * (peak - 1.0), 2) + " % (IEC 60268-17: 1 ... 1.5 %)");
-        check (std::abs (dsp::VuBallistics::toVu (last)) < 0.01, "a sine at the reference level reads " + juce::String (dsp::VuBallistics::toVu (last), 3) + " VU");
-        stepTest (1.0 / 60.0, t99, peak, last);
-        check (t99 > 0.27 && t99 < 0.335, "moved by the display at 60 frames per second: 99 % after " + juce::String (1000.0 * t99, 1) + " ms");
-
-        // The tube's meter, through the engine
-        auto vuOf = [&] (const dsp::EngineParams& p)
-        {
-            const auto t = sine ((int) fs, fs, 997.0, dsp::alignmentRmsDbfs);
-            Vec l = t, r = t;
-            dsp::Engine e;
-            e.setParams (p);
-            e.prepare (fs, 512, 2);
-
-            for (int pos = 0; pos < (int) l.size(); pos += 512)
-            {
-                float* ch[2] = { l.data() + pos, r.data() + pos };
-                e.process (ch, 2, std::min (512, (int) l.size() - pos));
-            }
-
-            std::array<double, 2> mean {};
-            e.tube.vu.take (mean);
-            return dsp::VuBallistics::toVu (mean[0]);
-        };
-
-        const double tube6 = vuOf (tubeOnly (dsp::TubeType::t12AX7, 6.0)), tube21 = vuOf (tubeOnly (dsp::TubeType::t12AX7, 21.0));
-        check (std::abs (tube6 + 15.0) < 0.05 && std::abs (tube21) < 0.05,
-               "tube VU (grid level): the 0 VU tone reads " + juce::String (tube6, 2) + " VU at +6 dB drive and " + juce::String (tube21, 2)
-                   + " VU at +21 dB, where its peaks reach the grid-current point");
-        // The best lag between a display's output and input (within +-32 samples), and their correlation there
-        auto lagAndCorrelation = [] (const Vec& in, const Vec& out, int& best, double& correlation)
-        {
-            const int n = (int) in.size();
-            double bestC = -1e300;
-            best = 0;
-
-            for (int lag = -32; lag <= 32; ++lag)
-            {
-                double c = 0.0;
-
-                for (int i = 64; i < n - 64; ++i)
-                    c += (double) out[(size_t) i] * in[(size_t) (i - lag)];
-
-                if (c > bestC)
-                {
-                    bestC = c;
-                    best = lag;
-                }
-            }
-
-            double io = 0.0, ii = 0.0, oo = 0.0;
-
-            for (int i = 64; i < n - 64; ++i)
-            {
-                io += (double) out[(size_t) i] * in[(size_t) i];
-                ii += (double) in[(size_t) i] * in[(size_t) i];
-                oo += (double) out[(size_t) i] * out[(size_t) i];
-            }
-
-            correlation = io / std::sqrt (std::max (1e-30, ii * oo));
-        };
-
-        // Oscilloscope: the tape's output lines up with the input it came from (the tape's delay, its
-        // oversampling and the middle of its wow and flutter, taken out)
-        {
-            // startLow: prepared in low latency; switchAt: the sample where low latency is switched on
-            auto scope = [&] (bool startLow, int switchAt, const juce::String& what)
-            {
-                const auto m = musicLike ((int) fs, fs, 21, -16.0);
-                Vec l = m, r = m;
+                const auto t = sine ((int) fs, fs, 997.0, toneDbfs);
+                Vec l = t, r = t;
                 dsp::Engine e;
-                auto p = tapeOnly (dsp::TapeSpeed::ips15, 0.0);
-                p.lowLatency = startLow;
                 e.setParams (p);
                 e.prepare (fs, 512, 2);
 
                 for (int pos = 0; pos < (int) l.size(); pos += 512)
                 {
-                    p.lowLatency = startLow || (switchAt >= 0 && pos >= switchAt);
-                    e.setParams (p);
                     float* ch[2] = { l.data() + pos, r.data() + pos };
                     e.process (ch, 2, std::min (512, (int) l.size() - pos));
                 }
 
-                constexpr int n = 8192;
-                Vec in ((size_t) n), out ((size_t) n);
-                e.tapeScope.read (in.data(), out.data(), n);
-                int best = 0;
-                double correlation = 0.0;
-                lagAndCorrelation (in, out, best, correlation);
-                check (best == 0 && correlation > 0.9, "oscilloscope" + what + ": the tape's output lines up with its input (lag " + juce::String (best)
-                                                           + ", correlation " + juce::String (correlation, 3) + " at 15 ips, drive 0 dB)");
+                std::array<double, 2> mean {}, peaks {};
+                e.tape.recordLevel.take (mean);
+                e.tape.recordLevel.takePeaks (peaks);
+                return Reading { dsp::gainToDb (mean[0], -99.0), dsp::gainToDb (peaks[0]) };
             };
 
-            scope (false, -1, {});
-            scope (true, -1, " in low latency");
-            scope (false, (int) (0.3 * fs), " after switching to low latency");
+            auto calibratedTo = [] (dsp::EngineParams p, double dbfs) { p.calibrationDbfs = dbfs; return p; };
+            const auto at0 = readMeter (cassetteOnly(), dsp::alignmentRmsDbfs);
+            const auto at6 = readMeter (cassetteOnly (dsp::TapeType::typeI, 6.0), dsp::alignmentRmsDbfs);
+            const auto cal14 = readMeter (calibratedTo (cassetteOnly(), -14.0), -14.0);
+            check (std::abs (at0.vu) < 0.05 && std::abs (at0.peakDb) < 0.05 && std::abs (at6.vu - 6.0) < 0.05 && std::abs (at6.peakDb - 6.0) < 0.05,
+                   "record level: the reference tone reads " + db (at0.vu, 2) + " (peaks " + db (at0.peakDb, 2) + ") at REC LEVEL 0 dB and "
+                       + db (at6.vu, 2) + " (peaks " + db (at6.peakDb, 2) + ") at +6 dB");
+            check (std::abs (cal14.vu) < 0.05, "calibrated to -14 dBFS, a tone at -14 dBFS reads " + db (cal14.vu, 2) + " on the record level meter");
         }
 
-        // Goniometer: both channels of the codec's output line up with the input they came from
-        auto gonio = [&] (const Vec& left, const Vec& right, double kbps, bool joint, Vec& inL, Vec& inR, Vec& outL, Vec& outR,
-                          bool removed = false)
+        // The codec's stereo image: the side (L - R) against the middle (L + R), before and after it
+        auto coded = [&] (const Vec& left, const Vec& right, double kbps, bool joint, bool removed = false)
         {
-            Vec l = left, r = right;
             auto p = codecOnly (kbps);
             p.codec.jointStereo = joint;
             p.codec.listenRemoved = removed;
-            dsp::Engine e;
-            e.setParams (p);
-            e.prepare (fs, 512, 2);
-
-            for (int pos = 0; pos < (int) l.size(); pos += 512)
-            {
-                float* ch[2] = { l.data() + pos, r.data() + pos };
-                e.process (ch, 2, std::min (512, (int) l.size() - pos));
-            }
-
-            const int n = (int) (fs * 0.5);
-            for (auto* v : { &inL, &inR, &outL, &outR })
-                v->assign ((size_t) n, 0.0f);
-
-            int count = 0;
-            e.codecGonio.read (-1, inL.data(), inR.data(), outL.data(), outR.data(), n, count);
-            return count;
+            return runEngine (left, right, fs, p);
         };
 
-        const auto musicL = musicLike ((int) (2 * fs), fs, 31, -16.0), musicR0 = musicLike ((int) (2 * fs), fs, 32, -16.0);
-        Vec musicR (musicL.size());
-
-        for (size_t i = 0; i < musicR.size(); ++i)
-            musicR[i] = 0.7f * musicL[i] + 0.3f * musicR0[i];   // stereo with a common middle, like a mix
-
-        {
-            Vec inL, inR, outL, outR;
-            const int count = gonio (musicL, musicR, 320.0, true, inL, inR, outL, outR);
-            int bestL = 0, bestR = 0;
-            double cl = 0.0, cr = 0.0;
-            lagAndCorrelation (inL, outL, bestL, cl);
-            lagAndCorrelation (inR, outR, bestR, cr);
-            check (count == (int) inL.size() && bestL == 0 && bestR == 0 && cl > 0.9 && cr > 0.9,
-                   "goniometer: both channels of the codec's output line up with their input (lag " + juce::String (bestL) + " and "
-                       + juce::String (bestR) + ", correlation " + juce::String (cl, 3) + " and " + juce::String (cr, 3) + " at 320 kbit/s)");
-        }
-
-        // What the goniometer shows: the side (L - R) against the middle (L + R), before and after the codec
         auto sideToMidDb = [] (const Vec& l, const Vec& r)
         {
             double mid = 0.0, side = 0.0;
@@ -1343,22 +1979,22 @@ int main (int argc, char** argv)
             return side > 0.0 ? 10.0 * std::log10 (side / std::max (1e-30, mid)) : -300.0;
         };
 
+        const auto musicL = musicLike ((int) (2 * fs), fs, 31, -16.0), musicR0 = musicLike ((int) (2 * fs), fs, 32, -16.0);
+        Vec musicR (musicL.size());
+
+        for (size_t i = 0; i < musicR.size(); ++i)
+            musicR[i] = 0.7f * musicL[i] + 0.3f * musicR0[i];   // stereo with a common middle, like a mix
+
         {
-            // A mono signal: the side is coded as nothing and the figure stays a line
-            Vec inL, inR, outL, outR;
-            gonio (musicL, musicL, 64.0, true, inL, inR, outL, outR);
-            const double joint = sideToMidDb (outL, outR);
-            gonio (musicL, musicL, 64.0, false, inL, inR, outL, outR);
-            const double separate = sideToMidDb (outL, outR);
-            check (joint < -200.0 && separate < -200.0,
-                   "goniometer, mono in at 64 kbit/s: the output has no side at all, with joint stereo and without (an upright line)");
+            // A mono signal: the side is coded as nothing
+            const auto joint = coded (musicL, musicL, 64.0, true), separate = coded (musicL, musicL, 64.0, false);
+            check (sideToMidDb (joint.L, joint.R) < -200.0 && sideToMidDb (separate.L, separate.R) < -200.0,
+                   "mono in at 64 kbit/s: the output has no side at all, with joint stereo and without");
         }
 
         {
-            // Stereo: how wide the figure is before and after the codec, at a few bitrates. A narrow mix
-            // (most of it in the middle) and a wide one.
-            Vec inL, inR, outL, outR;
-
+            // Stereo: how wide the image is after the codec, at a few bit rates. A narrow mix (most of it
+            // in the middle) and a wide one.
             for (const double share : { 0.3, 0.7 })
             {
                 Vec right (musicL.size());
@@ -1372,39 +2008,38 @@ int main (int argc, char** argv)
 
                     for (double kbps : { 320.0, 128.0, 64.0, 32.0, 16.0 })
                     {
-                        gonio (musicL, right, kbps, joint, inL, inR, outL, outR);
-                        line << juce::String (kbps, 0) << ": " << db (sideToMidDb (outL, outR) - sideToMidDb (inL, inR)) << "   ";
+                        const auto r = coded (musicL, right, kbps, joint);
+                        line << juce::String (kbps, 0) << ": " << db (sideToMidDb (r.L, r.R) - sideToMidDb (musicL, right)) << "   ";
                     }
 
                     std::printf ("    side relative to the middle %s in; change through the codec, %s: %s\n",
-                                 db (sideToMidDb (inL, inR)).toRawUTF8(), joint ? "joint stereo" : "left/right  ", line.toRawUTF8());
+                                 db (sideToMidDb (musicL, right)).toRawUTF8(), joint ? "joint stereo" : "left/right  ", line.toRawUTF8());
                 }
             }
         }
 
         {
             // What the codec removes differs more between the channels than the music does
-            Vec inL, inR, outL, outR;
-            gonio (musicL, musicR, 64.0, true, inL, inR, outL, outR, true);
-            const double removedSide = sideToMidDb (outL, outR), musicSide = sideToMidDb (inL, inR);
-            check (removedSide > musicSide + 6.0, "goniometer, LISTEN on REMOVED at 64 kbit/s: what is removed is wider than the music (side "
+            const auto r = coded (musicL, musicR, 64.0, true, true);
+            const double removedSide = sideToMidDb (r.L, r.R), musicSide = sideToMidDb (musicL, musicR);
+            check (removedSide > musicSide + 6.0, "LISTEN on REMOVED at 64 kbit/s: what is removed is wider than the music (side "
                                                       + db (removedSide) + " relative to its middle, the music's " + db (musicSide) + ")");
         }
     }
 
     //==========================================================================
-    std::printf ("\n12. Calibration, emphasis and the power stage\n");
+    std::printf ("\n13. Calibration and emphasis\n");
     {
         const int n = (int) fs;
         auto calibrated = [] (dsp::EngineParams p, double dbfs) { p.calibrationDbfs = dbfs; return p; };
 
-        // Calibration: a tone at the calibrated 0 VU level behaves exactly as the alignment tone does at
-        // -18 dBFS: the same distortion, the same level relative to its input, the same VU reading.
+        // Calibration: a tone at the calibrated 0 dB level behaves exactly as the reference tone does at
+        // -18 dBFS: the same distortion, the same level relative to its input.
         {
             double worstThd = 0.0, worstLevel = 0.0;
             juce::String line;
-            const std::pair<const char*, dsp::EngineParams> cases[] = { { "tube 12AX7 +18 dB", tubeOnly (dsp::TubeType::t12AX7, 18.0) },
-                                                                        { "tape 15 ips +8 dB", tapeOnly (dsp::TapeSpeed::ips15, 8.0) } };
+            const std::pair<const char*, dsp::EngineParams> cases[] = { { "Type I +8 dB", cassetteOnly (dsp::TapeType::typeI, 8.0) },
+                                                                        { "Type IV +8 dB", cassetteOnly (dsp::TapeType::typeIV, 8.0) } };
 
             for (const auto& [name, base] : cases)
             {
@@ -1425,40 +2060,15 @@ int main (int argc, char** argv)
                 line << name << ": " << juce::String (100.0 * thd0, 2) << " % THD   ";
             }
 
-            std::printf ("    0 VU tone, at -18 dBFS and at the calibrated level  %s\n", line.toRawUTF8());
+            std::printf ("    0 dB tone, at -18 dBFS and at the calibrated level  %s\n", line.toRawUTF8());
             check (worstThd < 0.01 && worstLevel < 0.01,
-                   "calibration -24 to -8 dBFS: the tone at 0 VU distorts as at -18 dBFS (THD within " + db (worstThd, 3)
+                   "calibration -24 to -8 dBFS: the tone at 0 dB distorts as at -18 dBFS (THD within " + db (worstThd, 3)
                        + ") and keeps its level (within " + db (worstLevel, 3) + ")");
-
-            // The VU meter reads the grid, so it follows the calibration
-            auto vuAt = [&] (double cal)
-            {
-                const auto t = sine (n, fs, 997.0, cal);
-                Vec l = t, r = t;
-                dsp::Engine e;
-                e.setParams (calibrated (tubeOnly (dsp::TubeType::t12AX7, 21.0), cal));
-                e.prepare (fs, 512, 2);
-
-                for (int pos = 0; pos < (int) l.size(); pos += 512)
-                {
-                    float* ch[2] = { l.data() + pos, r.data() + pos };
-                    e.process (ch, 2, std::min (512, (int) l.size() - pos));
-                }
-
-                std::array<double, 2> mean {};
-                e.tube.vu.take (mean);
-                return dsp::VuBallistics::toVu (mean[0]);
-            };
-
-            const double vu18 = vuAt (-18.0), vu14 = vuAt (-14.0);
-            check (std::abs (vu18) < 0.05 && std::abs (vu14) < 0.05,
-                   "VU at +21 dB drive: 0 VU tone reads " + juce::String (vu18, 2) + " VU at -18 dBFS and " + juce::String (vu14, 2)
-                       + " VU at -14 dBFS calibrated to -14");
 
             // The hiss is given in dBFS and stays there
             auto hissAt = [&] (double cal)
             {
-                auto p = calibrated (tapeOnly (dsp::TapeSpeed::ips15, 0.0), cal);
+                auto p = calibrated (cassetteOnly(), cal);
                 p.tape.hissDb = -60.0;
                 const auto silence = Vec ((size_t) n, 0.0f);
                 return rmsDb (runEngine (silence, silence, fs, p).L, n / 2, n / 2 - 1);
@@ -1469,7 +2079,7 @@ int main (int argc, char** argv)
                    "hiss -60 dBFS: " + db (hiss18, 2) + "FS at -18 calibration, " + db (hiss10, 2) + "FS at -10 (it stays in dBFS)");
         }
 
-        // Emphasis: shelves before the stage, their exact inverse after it
+        // Emphasis: shelves before the cassette, their exact inverse after it
         {
             auto emphasised = [] (dsp::EngineParams p, double lowDb, double lowHz, double highDb, double highHz)
             {
@@ -1565,409 +2175,139 @@ int main (int argc, char** argv)
                 check (exact, "back at 0 dB the emphasis steps aside within a second: the signal passes bit-exact");
             }
 
-            // Around the tube and the tape. Where the stage is linear the response stays flat, and the
-            // alignment tone (1 kHz) keeps its level at any drive.
+            // Around the cassette. Where the tape is linear (a low level) the response stays flat, and the
+            // reference frequency (1 kHz) keeps its level at any level.
             {
-                const std::pair<const char*, dsp::EngineParams> stages[] = { { "tube", tubeOnly (dsp::TubeType::t12AX7, 6.0) },
-                                                                             { "tape", tapeOnly (dsp::TapeSpeed::ips15, 0.0) } };
+                const auto base = cassetteOnly();
+                const dsp::EngineParams shapes[] = { emphasised (base, 12.0, 120.0, 12.0, 4000.0), emphasised (base, -12.0, 300.0, -12.0, 2000.0) };
                 double worstLow = 0.0, worstTone = 0.0;
 
-                for (const auto& [name, base] : stages)
+                for (double f : { 60.0, 1000.0, 8000.0 })
                 {
-                    const dsp::EngineParams shapes[] = { emphasised (base, 12.0, 120.0, 12.0, 4000.0), emphasised (base, -12.0, 300.0, -12.0, 2000.0) };
+                    const auto t = sine (n, fs, f, -60.0);
+                    const double flatDb = toneDb (runEngine (t, t, fs, base).L, f, fs, n / 2, n / 2 - 1);
 
-                    for (double f : { 60.0, 1000.0, 8000.0 })
-                    {
-                        const auto t = sine (n, fs, f, -50.0);
-                        const double flatDb = toneDb (runEngine (t, t, fs, base).L, f, fs, n / 2, n / 2 - 1);
-
-                        for (const auto& q : shapes)
-                            worstLow = std::max (worstLow, std::abs (toneDb (runEngine (t, t, fs, q).L, f, fs, n / 2, n / 2 - 1) - flatDb));
-                    }
-
-                    for (double level : { -18.0, -6.0 })
-                    {
-                        const auto t = sine (n, fs, 1000.0, level);
-                        const double flatDb = toneDb (runEngine (t, t, fs, base).L, 1000.0, fs, n / 2, n / 2 - 1);
-
-                        for (const auto& q : shapes)
-                            worstTone = std::max (worstTone, std::abs (toneDb (runEngine (t, t, fs, q).L, 1000.0, fs, n / 2, n / 2 - 1) - flatDb));
-                    }
-
-                    juce::ignoreUnused (name);
+                    for (const auto& q : shapes)
+                        worstLow = std::max (worstLow, std::abs (toneDb (runEngine (t, t, fs, q).L, f, fs, n / 2, n / 2 - 1) - flatDb));
                 }
 
-                check (worstLow < 0.02, "at -50 dBFS (60 Hz, 1 kHz, 8 kHz) any emphasis leaves the response of the tube and the tape flat (within "
-                                            + db (worstLow, 3) + ")");
+                for (double level : { -18.0, -6.0 })
+                {
+                    const auto t = sine (n, fs, 1000.0, level);
+                    const double flatDb = toneDb (runEngine (t, t, fs, base).L, 1000.0, fs, n / 2, n / 2 - 1);
+
+                    for (const auto& q : shapes)
+                        worstTone = std::max (worstTone, std::abs (toneDb (runEngine (t, t, fs, q).L, 1000.0, fs, n / 2, n / 2 - 1) - flatDb));
+                }
+
+                check (worstLow < 0.05, "at -60 dBFS (60 Hz, 1 kHz, 8 kHz) any emphasis leaves the cassette's response flat (within " + db (worstLow, 3) + ")");
                 check (worstTone < 0.01, "a 1 kHz tone at -18 and -6 dBFS keeps its level with any emphasis (within " + db (worstTone, 4) + ")");
             }
 
             // What it is for: the boosted frequencies saturate first
             {
                 const auto t = sine (n, fs, 100.0, -18.0);
-                const auto base = tubeOnly (dsp::TubeType::t12AX7, 18.0);
+                const auto base = cassetteOnly (dsp::TapeType::typeI, 6.0);
                 const double thdFlat = thd (runEngine (t, t, fs, base).L, 100.0, fs, n / 2, n / 2 - 1);
                 const double thdUp = thd (runEngine (t, t, fs, emphasised (base, 6.0, 300.0, 0.0, 4000.0)).L, 100.0, fs, n / 2, n / 2 - 1);
                 const double thdDown = thd (runEngine (t, t, fs, emphasised (base, -6.0, 300.0, 0.0, 4000.0)).L, 100.0, fs, n / 2, n / 2 - 1);
-                std::printf ("    tube 12AX7 +18 dB, 100 Hz at -18 dBFS: THD %.2f %% with LOW -6 dB, %.2f %% flat, %.2f %% with LOW +6 dB (300 Hz)\n",
+                std::printf ("    Type I at REC LEVEL +6 dB, 100 Hz at -18 dBFS: THD %.2f %% with LOW -6 dB, %.2f %% flat, %.2f %% with LOW +6 dB (300 Hz)\n",
                              100.0 * thdDown, 100.0 * thdFlat, 100.0 * thdUp);
-                check (thdUp > 1.6 * thdFlat && thdDown < thdFlat / 1.6, "LOW +6 dB drives the bass harder into the tube, LOW -6 dB spares it");
+                check (thdUp > 1.6 * thdFlat && thdDown < thdFlat / 1.6, "LOW +6 dB drives the bass harder into the tape, LOW -6 dB spares it");
 
                 const auto hf = sine (n, fs, 6000.0, -12.0);
-                const auto tape = tapeOnly (dsp::TapeSpeed::ips15, 6.0);
-                const double hfFlat = toneDb (runEngine (hf, hf, fs, tape).L, 6000.0, fs, n / 2, n / 2 - 1);
-                const double hfUp = toneDb (runEngine (hf, hf, fs, emphasised (tape, 0.0, 120.0, 6.0, 3000.0)).L, 6000.0, fs, n / 2, n / 2 - 1);
-                std::printf ("    tape 15 ips +6 dB, 6 kHz at -12 dBFS: %+.2f dB with HIGH +6 dB (3 kHz) compared with flat\n", hfUp - hfFlat);
-                check (hfUp < hfFlat - 0.3, "HIGH +6 dB saturates the tape's treble sooner: a hot 6 kHz tone comes out "
-                                                + db (hfFlat - hfUp, 2) + " lower");
+                const auto tape = cassetteOnly();
+                const double hfFlat = rmsDb (runEngine (hf, hf, fs, tape).L, n / 2, n / 2 - 1);
+                const double hfUp = rmsDb (runEngine (hf, hf, fs, emphasised (tape, 0.0, 120.0, 6.0, 3000.0)).L, n / 2, n / 2 - 1);
+                std::printf ("    Type I at REC LEVEL 0 dB, 6 kHz at -12 dBFS: %+.2f dB with HIGH +6 dB (3 kHz) compared with flat\n", hfUp - hfFlat);
+                check (hfUp < hfFlat - 0.3, "HIGH +6 dB saturates the tape's treble sooner: a hot 6 kHz tone comes out " + db (hfFlat - hfUp, 2) + " lower");
 
-                // As on a machine with pre-emphasis: a high boost before the tape, a cut after it, less hiss
+                // As with a noise reduction's pre-emphasis: a high boost before the tape, a cut after it, less hiss
                 auto hiss = [&] (double highDb)
                 {
-                    auto p = emphasised (tapeOnly (dsp::TapeSpeed::ips15, 0.0), 0.0, 120.0, highDb, 3000.0);
+                    auto p = emphasised (cassetteOnly(), 0.0, 120.0, highDb, 3000.0);
                     p.tape.hissDb = -60.0;
                     const auto silence = Vec ((size_t) n, 0.0f);
                     return rmsDb (runEngine (silence, silence, fs, p).L, n / 2, n / 2 - 1);
                 };
 
                 const double hissFlat = hiss (0.0), hissUp = hiss (6.0);
-                check (hissUp < hissFlat - 2.0, "the hiss follows the emphasis: " + db (hissFlat, 1) + "FS flat, " + db (hissUp, 1)
-                                                    + "FS with HIGH +6 dB (3 kHz)");
-            }
-        }
-
-        // The power stage. First the model against the data sheets' push-pull operating points (static,
-        // a balanced drive, no coupling capacitors), then the stage in the chain.
-        {
-            struct Sheet
-            {
-                dsp::TubeType type;
-                const char* source;
-                double idleB, fullB, bias, peak, watts, thd, idle, plateFull, screenFull;   // V, V, V, V, W, -, A, A, A (per tube)
-            };
-
-            const Sheet sheets[] = {
-                { dsp::TubeType::t6L6GC, "GE 6L6-GC class AB1, 450 V, screen 400 V, -37 V, 5.6k", 450.0, 450.0, -37.0, 35.0, 55.0, 0.018, 0.058, 0.105, -1.0 },
-                { dsp::TubeType::tEL34, "Ei-RC EL34 push-pull, 425 V, screen through 1k, -38 V, 3.4k", 420.0, 400.0, -38.0, 27.0 * std::sqrt (2.0), 55.0, 0.05, 0.030, 0.120, 0.025 },
-            };
-
-            for (const auto& s : sheets)
-            {
-                const auto& tab = dsp::PentodeTable::get (s.type);
-                const auto& sp = tab.getSpec();
-                const double idle = tab.solve (s.bias, s.bias, s.idleB).ia;
-                constexpr int N = 256;
-                std::vector<double> va ((size_t) N);
-                double plate = 0.0, screen = 0.0, watts = 0.0;
-
-                for (int i = 0; i < N; ++i)
-                {
-                    const double x = std::sin (dsp::twoPi * (i + 0.5) / N);
-                    const auto pt = tab.solve (s.bias + s.peak * x, s.bias - s.peak * x, s.fullB);
-                    va[(size_t) i] = pt.va;
-                    plate += pt.ia / N;
-                    screen += 0.5 * pt.i2 / N;
-                    watts += 4.0 * pt.va * pt.va / (N * sp.plateLoad);   // (2 Va)^2 / Raa: the plates swing in opposite directions
-                }
-
-                auto harmonic = [&va] (int k)
-                {
-                    double re = 0.0, im = 0.0;
-
-                    for (int i = 0; i < N; ++i)
-                    {
-                        re += va[(size_t) i] * std::cos (dsp::twoPi * k * (i + 0.5) / N);
-                        im += va[(size_t) i] * std::sin (dsp::twoPi * k * (i + 0.5) / N);
-                    }
-
-                    return std::hypot (re, im) * 2.0 / N;
-                };
-
-                const double h1 = harmonic (1);
-                double distortion = 0.0, even = 0.0;
-
-                for (int k = 2; k <= 15; ++k)
-                {
-                    const double a = harmonic (k) / h1;
-                    distortion += a * a;
-
-                    if (k % 2 == 0)
-                        even = std::max (even, a);
-                }
-
-                distortion = std::sqrt (distortion);
-                std::printf ("    %s: idle %.1f mA (data sheet %.0f), %.1f W (%.0f), THD %.2f %% (%.1f), plate current %.1f mA (%.0f)",
-                             s.source, 1000.0 * idle, 1000.0 * s.idle, watts, s.watts, 100.0 * distortion, 100.0 * s.thd, 1000.0 * plate, 1000.0 * s.plateFull);
-
-                if (s.screenFull > 0.0)
-                    std::printf (", screen current %.1f mA (%.0f)", 1000.0 * screen, 1000.0 * s.screenFull);
-
-                std::printf ("\n");
-                const juce::String name (sp.name);
-                check (std::abs (idle / s.idle - 1.0) < 0.03 && std::abs (watts / s.watts - 1.0) < 0.05 && std::abs (plate / s.plateFull - 1.0) < 0.05
-                           && (s.screenFull < 0.0 || std::abs (screen / s.screenFull - 1.0) < 0.05),
-                       name + ": idle current within 3 %; output power, plate and screen current at full drive within 5 % of the data sheet");
-                check (std::abs (distortion / s.thd - 1.0) < 0.4, name + ": distortion at full power " + juce::String (100.0 * distortion, 2) + " % (data sheet "
-                                                                        + juce::String (100.0 * s.thd, 1) + " %, limit 40 %)");
-                check (even < 1.0e-5, name + ": with a balanced drive the even harmonics cancel (below -100 dB)");
-
-                const double cold = tab.idleCurrentAt (tab.biasFor (-1.0)), nominal = tab.idleCurrentAt (tab.biasFor (0.0)), hot = tab.idleCurrentAt (tab.biasFor (1.0));
-                check (std::abs (cold / (0.2 * sp.idleCurrent) - 1.0) < 0.005 && std::abs (nominal / sp.idleCurrent - 1.0) < 0.005
-                           && std::abs (hot * sp.supply / sp.maxDissipation - 1.0) < 0.005,
-                       name + ": BIAS -1 / 0 / +1 idles at " + juce::String (1000.0 * cold, 1) + " / " + juce::String (1000.0 * nominal, 1) + " / "
-                           + juce::String (1000.0 * hot, 1) + " mA: a fifth of nominal, nominal, the plate's " + juce::String (sp.maxDissipation, 0) + " W limit");
-            }
-
-            // In the chain: level, harmonics, bias
-            const auto tone = sine (n, fs, 1000.0, dsp::alignmentRmsDbfs);
-            double worstLevel = 0.0;
-            bool oddFirst = true, risingFromFull = true, crossover = true, secondBelowFull = true;
-            juce::String belowFullLine;
-            double h2At12[2][3] = {}, h3At12[2][3] = {};   // [6L6GC, EL34][BIAS -1, 0, +1]
-
-            for (auto type : { dsp::TubeType::t6L6GC, dsp::TubeType::tEL34 })
-            {
-                double thdAt6[3] = {};
-                const int ti = type == dsp::TubeType::tEL34 ? 1 : 0;
-
-                for (int b = 0; b < 3; ++b)
-                {
-                    juce::String line;
-                    double previous = -1.0;
-
-                    for (double drive : { 0.0, 6.0, 12.0, 16.5, 18.0, 21.0, 22.5, 24.0, 30.0, 34.5 })
-                    {
-                        const auto r = runEngine (tone, tone, fs, tubeOnly (type, drive, b - 1.0));
-                        double h2 = 0, h3 = 0;
-                        const double d = thd (r.L, 1000.0, fs, n / 2, n / 2 - 1, &h2, &h3);
-                        const double levelError = rmsDb (r.L, n / 2, n / 2 - 1) - dsp::alignmentRmsDbfs;   // total level, harmonics included
-                        worstLevel = std::max (worstLevel, std::abs (levelError));
-
-                        if (drive >= 21.0)
-                        {
-                            oddFirst = oddFirst && h3 > h2;
-
-                            if (b == 1)
-                            {
-                                risingFromFull = risingFromFull && d > previous;
-                                previous = d;
-                            }
-                        }
-                        else if (type == dsp::TubeType::t6L6GC && b == 1)
-                        {
-                            secondBelowFull = secondBelowFull && h2 > h3;
-                            belowFullLine << "  " << juce::String (drive, 1) << ": " << juce::String (dsp::gainToDb (h2), 1) << " / " << juce::String (dsp::gainToDb (h3), 1);
-                        }
-
-                        if (dsp::exactly (drive, 6.0))
-                            thdAt6[b] = d;
-
-                        if (dsp::exactly (drive, 12.0))
-                        {
-                            h2At12[ti][b] = h2;
-                            h3At12[ti][b] = h3;
-                        }
-
-                        line << juce::String (drive, 1) << ": " << juce::String (100.0 * d, 2) << " % (" << juce::String (levelError, 2) << ")  ";
-                    }
-
-                    std::printf ("    %s BIAS %+d, THD (level error dB)  %s\n", dsp::PentodeTable::spec (type).name, b - 1, line.toRawUTF8());
-                }
-
-                crossover = crossover && thdAt6[0] > 2.0 * thdAt6[1];
-                juce::String harmonics;
-
-                for (int b = 0; b < 3; ++b)
-                    harmonics << "  BIAS " << (b == 0 ? "-1" : (b == 1 ? "0" : "+1")) << ": " << juce::String (dsp::gainToDb (h2At12[ti][b]), 1)
-                              << " / " << juce::String (dsp::gainToDb (h3At12[ti][b]), 1);
-
-                std::printf ("    %s at +12 dB, H2 / H3 dB re the fundamental %s\n", dsp::PentodeTable::spec (type).name, harmonics.toRawUTF8());
-            }
-
-            const auto hDb = [] (double h) { return juce::String (dsp::gainToDb (h), 1) + " dB"; };
-            check (worstLevel < 0.25, "power tubes: the alignment tone keeps its total level at every drive and bias, between the table's points too (worst "
-                                          + db (worstLevel, 2) + ")");
-            std::printf ("    6L6GC at the nominal bias below full power, H2 / H3 dB re the fundamental %s\n", belowFullLine.toRawUTF8());
-            check (secondBelowFull, "6L6GC at the nominal bias below full power (0 to +18 dB): the 2nd harmonic is stronger than the 3rd (the pair is 2 % out of balance)");
-            check (h3At12[1][1] > h2At12[1][1], "EL34 at the nominal bias: the 3rd harmonic leads already below full power (+12 dB: H3 " + hDb (h3At12[1][1])
-                                                    + ", H2 " + hDb (h2At12[1][1]) + ")");
-            check (h3At12[0][0] > h2At12[0][0] && h3At12[1][0] > h2At12[1][0] && h3At12[0][0] > 0.03 && h3At12[1][0] > 0.03,
-                   "BIAS -1 at +12 dB: a strong 3rd harmonic, above the 2nd (6L6GC " + hDb (h3At12[0][0]) + ", EL34 " + hDb (h3At12[1][0]) + "; > -30.5 dB)");
-
-            // Cold bias: the gain of the fundamental rises with the level, as the second tube joins in (cross-over)
-            {
-                juce::String line;
-                double previousGain = -100.0;
-                bool rising = true;
-
-                for (double level : { -40.0, -30.0, -18.0, -10.0 })
-                {
-                    const auto t = sine (n, fs, 1000.0, level);
-                    const double gain = toneDb (runEngine (t, t, fs, tubeOnly (dsp::TubeType::t6L6GC, 12.0, -1.0)).L, 1000.0, fs, n / 2, n / 2 - 1) - level;
-                    rising = rising && gain > previousGain;
-                    previousGain = gain;
-                    line << " " << juce::String (level, 0) << " dBFS " << (gain >= 0.0 ? "+" : "") << juce::String (gain, 2) << " dB,";
-                }
-
-                check (rising, "6L6GC at BIAS -1 and +12 dB: the gain at 1 kHz rises with the level (cross-over):" + line.dropLastCharacters (1));
-            }
-
-            // Past full power the stage compresses: a note 8 dB above 0 VU gains less than the 0 VU tone
-            {
-                const auto gainAt = [&] (dsp::TubeType type, double drive, double level)
-                {
-                    const auto t = sine (n, fs, 1000.0, level);
-                    return toneDb (runEngine (t, t, fs, tubeOnly (type, drive, 0.0)).L, 1000.0, fs, n / 2, n / 2 - 1) - level;
-                };
-
-                const double l6 = gainAt (dsp::TubeType::t6L6GC, 18.0, -10.0) - gainAt (dsp::TubeType::t6L6GC, 18.0, -18.0);
-                const double el = gainAt (dsp::TubeType::tEL34, 24.0, -10.0) - gainAt (dsp::TubeType::tEL34, 24.0, -18.0);
-                check (l6 < -2.0 && el < -2.0, "past full power the power tubes compress: 8 dB above 0 VU the gain falls by "
-                                                   + juce::String (-l6, 1) + " dB (6L6GC at +18 dB) and " + juce::String (-el, 1) + " dB (EL34 at +24 dB; > 2 dB)");
-            }
-
-            // The drive's scale: at +21 dB the alignment tone's peaks swing the grids from the bias to 0 V,
-            // the limit of class AB1, where the data sheets' full power is reached
-            {
-                double worstSwing = 0.0;
-
-                for (auto type : { dsp::TubeType::t6L6GC, dsp::TubeType::tEL34 })
-                {
-                    const auto c = dsp::PowerStage::makeCurve ({ type, 21.0, 0.0 }, false);
-                    const double swing = c.inScale * dsp::alignmentPeak() / std::abs (dsp::PentodeTable::get (type).biasFor (0.0));
-                    worstSwing = std::max (worstSwing, std::abs (swing - 1.0));
-                }
-
-                check (worstSwing < 0.01, "power tubes at +21 dB: the 0 VU tone's peaks swing the grids from the bias to 0 V, full power in class AB1 (within "
-                                              + juce::String (100.0 * worstSwing, 2) + " %)");
-            }
-
-            check (oddFirst, "power tubes from full power (+21 dB) up: the 3rd harmonic is stronger than the 2nd at every bias (push-pull)");
-            check (risingFromFull, "power tubes at the nominal bias: from full power up the distortion rises with the drive");
-            check (crossover, "power tubes at +6 dB: BIAS -1 (a fifth of the idle current) distorts more than twice as much as nominal (cross-over)");
-
-            for (auto type : { dsp::TubeType::t6L6GC, dsp::TubeType::tEL34 })
-            {
-                const auto hf = sine ((int) fs, fs, 9000.0, -12.0);
-                const double aliasDb = inharmonicDb (runEngine (hf, hf, fs, tubeOnly (type, 24.0)).L, fs);
-                check (aliasDb < -70.0, juce::String (dsp::PentodeTable::spec (type).name) + ", 9 kHz at +24 dB drive: everything that is not a harmonic is "
-                                            + db (aliasDb) + " re the fundamental (< -70 dB)");
-            }
-
-            const auto silence = Vec ((size_t) n, 0.0f);
-            check (peakAbs (runEngine (silence, silence, fs, tubeOnly (dsp::TubeType::t6L6GC, 24.0)).L) < 1.0e-6
-                       && peakAbs (runEngine (silence, silence, fs, tubeOnly (dsp::TubeType::tEL34, 24.0)).L) < 1.0e-6,
-                   "power tubes: silence in, silence out");
-
-            // The output tubes' own oversampling: the half-band filters between the sections' rate and
-            // four times it, and the plate solve that stops after one Newton step where the equation is
-            // linear (against a solution to the last bits)
-            {
-                auto gainDb = [] (const auto& f, double fOverRate)
-                {
-                    double h = 0.5;
-
-                    for (size_t j = 0; j < f.taps.size(); ++j)
-                        h += 2.0 * f.taps[j] * std::cos (dsp::twoPi * fOverRate * (2.0 * (double) j + 1.0));
-
-                    return 20.0 * std::log10 (std::abs (h) + 1.0e-300);
-                };
-
-                const dsp::HalfBand<dsp::PowerStage::outerHalfBandM> outer (dsp::PowerStage::outerHalfBandBeta);
-                const dsp::HalfBand<dsp::PowerStage::innerHalfBandM> inner (dsp::PowerStage::innerHalfBandBeta);
-                double ripple = 0.0, stop = -400.0;
-
-                for (double f = 0.0; f <= 24000.0; f += 50.0)
-                    ripple = std::max ({ ripple, std::abs (gainDb (outer, f / 384000.0)), std::abs (gainDb (inner, f / 768000.0)) });
-
-                for (double f = 168000.0; f <= 192000.0; f += 50.0)
-                    stop = std::max (stop, gainDb (outer, f / 384000.0));
-
-                for (double f = 360000.0; f <= 384000.0; f += 50.0)
-                    stop = std::max (stop, gainDb (inner, f / 768000.0));
-
-                check (ripple < 1.0e-4 && stop < -120.0, "power tubes' half-band filters: " + juce::String ((int) outer.taps.size() * 4 - 1) + " and "
-                                                             + juce::String ((int) inner.taps.size() * 4 - 1) + " taps, ripple " + juce::String (ripple, 6)
-                                                             + " dB up to 24 kHz, images and aliases of the band below 24 kHz at " + db (stop) + " (< -120 dB)");
-
-                dsp::Random rng (11);
-                double worst = 0.0;
-
-                for (auto type : { dsp::TubeType::t6L6GC, dsp::TubeType::tEL34 })
-                {
-                    const auto& tab = dsp::PentodeTable::get (type);
-                    const double B = tab.getSpec().supply, bias = tab.nominalBias;
-
-                    for (int i = 0; i < 20000; ++i)
-                    {
-                        // Each tube anywhere from twice the bias (cut off) to its grid at 0 V, at any screen voltage
-                        const double e2 = tab.eMin + rng.uniform() * (tab.eMax - tab.eMin);
-                        const double ka = tab.k (2.0 * bias * rng.uniform(), e2), kb = tab.k (2.0 * bias * rng.uniform(), e2);
-                        const double exact = tab.solvePlate (ka, kb, B, 0.0, 1.0e-15);
-                        const double start = exact + 4.0 * (rng.uniform() - 0.5);   // within 2 V, as the extrapolation starts
-                        worst = std::max (worst, std::abs (tab.solvePlate (ka, kb, B, start, 1.0e-7) - exact) / B);
-                    }
-                }
-
-                check (worst < 1.0e-9, "power tubes' plate solve as the stage runs it: the same as a solution to the last bits within "
-                                           + db (20.0 * std::log10 (worst + 1.0e-300)) + " of the supply (< -180 dB: below the float output's resolution)");
+                check (hissUp < hissFlat - 2.0, "the hiss follows the emphasis: " + db (hissFlat, 1) + "FS flat, " + db (hissUp, 1) + "FS with HIGH +6 dB (3 kHz)");
             }
         }
     }
 
     //==========================================================================
-    std::printf ("\n13. Processing load (one core, stereo)\n");
+    std::printf ("\n14. Processing load (one core, stereo)\n");
     {
-        for (double rate : { 44100.0, 48000.0, 96000.0 })
+        auto loadOf = [&] (double rate, const dsp::EngineParams& p)
         {
             const auto x = musicLike ((int) (rate * (quick ? 4 : 10)), rate, 14, -14.0);
-            dsp::EngineParams p;
-            p.tape.wow = 0.2;
-            p.tape.flutter = 0.2;
-            p.tape.hissDb = -70.0;
             const auto t0 = std::chrono::steady_clock::now();
             const auto r = runEngine (x, x, rate, p);
             const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
-            const double load = 100.0 * secs / (x.size() / rate);
-            check (load < 30.0, juce::String (rate / 1000.0, 1) + " kHz, everything on: " + juce::String (load, 1) + " % of real time");
             juce::ignoreUnused (r);
+            return 100.0 * secs / ((double) x.size() / rate);
+        };
+
+        dsp::EngineParams everything;
+        everything.tape.wow = 0.2;
+        everything.tape.flutter = 0.2;
+        everything.tape.hissDb = -70.0;
+
+        for (double rate : { 44100.0, 48000.0, 96000.0 })
+        {
+            const double load = loadOf (rate, everything);
+            check (load < 30.0, juce::String (rate / 1000.0, 1) + " kHz, both sections on: " + juce::String (load, 1) + " % of real time");
         }
 
-        {
-            const auto x = musicLike ((int) (48000.0 * (quick ? 4 : 10)), 48000.0, 14, -14.0);
-            dsp::EngineParams p;
-            p.tube.type = dsp::TubeType::tEL34;
-            p.tube.driveDb = 18.0;
-            p.tape.wow = 0.2;
-            p.tape.flutter = 0.2;
-            p.tape.hissDb = -70.0;
-            const auto t0 = std::chrono::steady_clock::now();
-            const auto r = runEngine (x, x, 48000.0, p);
-            const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
-            const double load = 100.0 * secs / (x.size() / 48000.0);
-            check (load < 30.0, "48.0 kHz, everything on with the EL34 at +18 dB: " + juce::String (load, 1) + " % of real time");
-            juce::ignoreUnused (r);
-        }
+        auto heaviest = everything;
+        heaviest.tape.generations = dsp::TapeStage::maxGenerations;
+        heaviest.tape.wear = 1.0;
+        heaviest.tape.azimuthArcmin = 30.0;
+        heaviest.emphasis.lowDb = 6.0;
+        heaviest.emphasis.highDb = 6.0;
+        const double load = loadOf (48000.0, heaviest);
+        check (load < 30.0, "48.0 kHz, the 5th generation with wear, azimuth error and emphasis: " + juce::String (load, 1) + " % of real time");
     }
 
     //==========================================================================
-    std::printf ("\n14. Listening examples\n");
+    std::printf ("\n15. Listening examples\n");
     {
         const auto m = musicLike ((int) (6 * fs), fs, 15, -16.0);
+        auto write = [&] (const char* name, const dsp::EngineParams& p)
+        {
+            const auto r = runEngine (m, m, fs, p);
+            writeWav (outDir.getChildFile (name), r.L, r.R, fs);
+        };
+
         writeWav (outDir.getChildFile ("00-original.wav"), m, m, fs);
-        const auto a = runEngine (m, m, fs, codecOnly (48.0, 4));
-        writeWav (outDir.getChildFile ("01-codec-48k.wav"), a.L, a.R, fs);
-        auto rem = codecOnly (48.0, 4);
-        rem.codec.listenRemoved = true;
-        const auto b = runEngine (m, m, fs, rem);
-        writeWav (outDir.getChildFile ("02-codec-48k-removed.wav"), b.L, b.R, fs);
-        dsp::EngineParams all;
-        all.tube.driveDb = 12.0;
-        all.tape.driveDb = 6.0;
-        all.tape.speed = dsp::TapeSpeed::ips7_5;
-        all.codec.bitrateKbps = 96.0;
-        const auto c = runEngine (m, m, fs, all);
-        writeWav (outDir.getChildFile ("03-tube-tape-codec.wav"), c.L, c.R, fs);
+        write ("01-codec-48k.wav", codecOnly (48.0, 4));
+        auto removed = codecOnly (48.0, 4);
+        removed.codec.listenRemoved = true;
+        write ("02-codec-48k-removed.wav", removed);
+
+        auto walkman = cassetteOnly (dsp::TapeType::typeI, 3.0, dsp::Deck::portable);
+        walkman.tape.hissDb = -62.0;
+        walkman.tape.wow = 0.15;
+        write ("03-cassette-type-I-portable.wav", walkman);
+
+        auto metal = cassetteOnly (dsp::TapeType::typeIV, 6.0, dsp::Deck::studio);
+        metal.tape.hissDb = -72.0;
+        write ("04-cassette-type-IV-studio.wav", metal);
+
+        auto copy = cassetteOnly (dsp::TapeType::typeI, 0.0, dsp::Deck::home);
+        copy.tape.generations = 3;
+        copy.tape.wear = 0.6;
+        copy.tape.azimuthArcmin = 8.0;
+        copy.tape.hissDb = -64.0;
+        write ("05-cassette-3rd-generation-worn.wav", copy);
+
+        dsp::EngineParams both;
+        both.tape.driveDb = 3.0;
+        both.tape.hissDb = -66.0;
+        both.codec.bitrateKbps = 96.0;
+        write ("06-cassette-then-codec.wav", both);
         std::printf ("  written to %s\n", outDir.getFullPathName().toRawUTF8());
     }
 

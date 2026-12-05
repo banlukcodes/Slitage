@@ -2,7 +2,6 @@
 
 #include "../PluginProcessor.h"
 #include "LookAndFeel.h"
-#include "Silver.h"
 
 namespace slitage::ui
 {
@@ -13,211 +12,80 @@ namespace
         return p.apvts.getRawParameterValue (id)->load (std::memory_order_relaxed);
     }
 
-    // ---- the VU scale -----------------------------------------------------------------------------
-    constexpr double vuScaleEnd = 1.4125375446227544;   // +3 VU, the end of the scale
-    constexpr float vuMaxAngle = 0.733f;                // the scale spans 42 degrees either side
-
-    /** The needle's angle (radians, clockwise from straight up) at a deflection (1 = 0 VU). The
-        deflection is proportional to voltage, as on every VU meter. */
-    float vuAngle (double deflection) noexcept
+    int choiceOf (SlitageAudioProcessor& p, const char* id, int count)
     {
-        return (float) (-vuMaxAngle + 2.0 * vuMaxAngle * deflection / vuScaleEnd);
+        return juce::jlimit (0, count - 1, juce::roundToInt (raw (p, id)));
     }
 
-    double vuToDeflection (double vu) noexcept   { return std::pow (10.0, vu / 20.0); }
-
-    /** The mirror along the VU scale: a band of polished silver under the needle's path. */
-    juce::Path vuMirror (const VuMeterView::Geometry& geo)
+    juce::Path svgArc (float cx, float cy, float r, float fromDeg, float toDeg)
     {
-        const float r = geo.radius - 4.5f;
-        juce::Path arc, band;
-        arc.addCentredArc (geo.pivot.x, geo.pivot.y, r, r, 0.0f, vuAngle (vuToDeflection (-20.0)), vuAngle (vuScaleEnd), true);
-        juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::butt).createStrokedPath (band, arc);
-        return band;
+        juce::Path p;
+        p.addCentredArc (cx, cy, r, r, 0.0f, juce::degreesToRadians (fromDeg), juce::degreesToRadians (toDeg), true);
+        return p;
     }
 
-    /** The VU needle pointing straight up from the origin: blued steel, tapering to a fine point. */
-    juce::Path vuNeedle (float length)
+    /** A soft shadow: a dark ellipse as if blurred with a gaussian of width sigma. */
+    void softShadow (juce::Graphics& g, float cx, float cy, float rx, float ry, juce::Colour colour, float sigma)
     {
-        juce::Path needle;
-        needle.startNewSubPath (-1.8f, 0.0f);
-        needle.lineTo (-0.45f, -length);
-        needle.lineTo (0.45f, -length);
-        needle.lineTo (1.8f, 0.0f);
-        needle.closeSubPath();
-        return needle;
-    }
-
-    // ---- the oscilloscope ---------------------------------------------------------------------------
-    /** Amplitude per division (1 = full scale): 1-2-5 steps, the last fitting full scale in 4 divisions. */
-    constexpr std::array<float, 9> scopeSteps { { 0.001f, 0.002f, 0.005f, 0.01f, 0.02f, 0.05f, 0.1f, 0.2f, 0.25f } };
-
-    // ---- the instruments: enamel dials behind glass, set into the silver -------------------------------
-    // Ink: the input in pale silver grey, each output in a deep ink of its section's colour
-    const juce::Colour inkIn { 0xffaab0b7 }, inkTape { 0xff1d3047 }, inkCodec { 0xff452a63 };
-
-    // Blued steel, as on the hands of a watch. Its colour comes from a thin film of oxide, the same kind
-    // of colour as the tarnish on the silver.
-    const juce::Colour bluedLight { 0xff6f9de0 }, bluedSteel { 0xff1f3e72 }, bluedDark { 0xff0c1a33 };
-
-    // Warm white enamel, as on the dial of a watch
-    const juce::Colour enamel { 0xfff7f5ef };
-
-    constexpr float frameWidth = 8.0f;      // the silver frame around a rectangular dial
-    constexpr float legendHeight = 17.0f;   // the strip below an instrument where its legend is engraved
-    constexpr float gonioRing = 13.0f;      // the silver ring around the goniometer's round dial
-
-    /** Words engraved in the silver, like the names of the controls. */
-    void engrave (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> area, juce::Justification justification)
-    {
-        g.setFont (makeFont (10.0f, "Demi Bold").withExtraKerningFactor (0.12f));
-        g.setColour (juce::Colours::white.withAlpha (0.55f));
-        g.drawText (text, area.translated (0.0f, 1.0f), justification, false);
-        g.setColour (Palette::textDim);
-        g.drawText (text, area, justification, false);
-    }
-
-    /** The key to a trace: a word engraved in the silver and a short stroke of the ink. The stroke starts
-        at least textWidth after the word's start, so stacked keys line up. Returns the width used. */
-    float engraveKey (juce::Graphics& g, const char* text, juce::Colour ink, juce::Point<float> leftCentre, float textWidth = 0.0f)
-    {
-        const auto font = makeFont (10.0f, "Demi Bold").withExtraKerningFactor (0.12f);
-        const float w = juce::jmax (textWidth, juce::GlyphArrangement::getStringWidth (font, text) + 2.0f);
-        engrave (g, text, { leftCentre.x, leftCentre.y - 7.0f, w + 4.0f, 14.0f }, juce::Justification::centredLeft);
-        g.setColour (ink);
-        g.fillRoundedRectangle (juce::Rectangle<float> (16.0f, 2.6f).withPosition (leftCentre.x + w + 5.0f, leftCentre.y - 1.3f), 1.3f);
-        return w + 5.0f + 16.0f;
-    }
-
-    /** Enamel in a shape: a little lighter towards the middle. */
-    void fillEnamel (juce::Graphics& g, const juce::Path& shape, juce::Rectangle<float> b)
-    {
-        g.setColour (enamel);
-        g.fillPath (shape);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xfffdfcfa), b.getCentreX(), b.getCentreY(),
-                                                 juce::Colour (0x00fdfcfa), b.getX(), b.getY(), true));
-        g.fillPath (shape);
-    }
-
-    /** A frame of tarnished silver, the same metal as the plates, around a rectangular dial. Returns the
-        opening, where the frame turns down to the dial in a chamfer. */
-    juce::Rectangle<float> drawFrame (juce::Graphics& g, juce::Rectangle<float> r, uint32_t seed)
-    {
-        silver::drawPlate (g, r, 9.0f, seed, 0.9f);
-
-        const auto window = r.reduced (frameWidth);
-        juce::Path chamfer;
-        chamfer.addRoundedRectangle (window.expanded (2.5f), 6.0f);
-        chamfer.addRoundedRectangle (window, 4.0f);
-        chamfer.setUsingNonZeroWinding (false);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6c7178), 0.0f, window.getY() - 2.5f,
-                                                 juce::Colour (0xfff2f4f5), 0.0f, window.getBottom() + 2.5f, false));
-        g.fillPath (chamfer);
-        g.setColour (juce::Colour (0xff2c2f33).withAlpha (0.75f));
-        g.drawRoundedRectangle (window.expanded (0.5f), 4.5f, 1.0f);
-        return window;
-    }
-
-    /** What the glass mirrors, at the same slant as the gloss on the plates: the room, a little darker, and
-        a window in it as a broad light band. On white enamel a reflection shows only against something
-        darker, so the room around the band is what makes the glass visible. */
-    void drawReflection (juce::Graphics& g, juce::Rectangle<float> b)
-    {
-        const juce::Point<float> from (b.getX(), b.getY()), to (b.getX() + b.getWidth() * 0.55f, b.getY() + b.getHeight() * 0.75f);
-
-        juce::ColourGradient room (juce::Colours::black.withAlpha (0.03f), from.x, from.y, juce::Colours::black.withAlpha (0.045f), to.x, to.y, false);
-        room.addColour (0.18, juce::Colours::black.withAlpha (0.0f));
-        room.addColour (0.38, juce::Colours::black.withAlpha (0.0f));
-        room.addColour (0.62, juce::Colours::black.withAlpha (0.04f));
-        g.setGradientFill (room);
-        g.fillRect (b);
-
-        juce::ColourGradient window (juce::Colours::white.withAlpha (0.0f), from.x, from.y, juce::Colours::white.withAlpha (0.0f), to.x, to.y, false);
-        window.addColour (0.2, juce::Colours::white.withAlpha (0.0f));
-        window.addColour (0.27, juce::Colours::white.withAlpha (0.22f));
-        window.addColour (0.34, juce::Colours::white.withAlpha (0.08f));
-        window.addColour (0.4, juce::Colours::white.withAlpha (0.0f));
-        g.setGradientFill (window);
-        g.fillRect (b);
-    }
-
-    /** The glass over a rectangular dial, and the recess it lies in: the frame's shadow along the top and
-        the left, and the reflection. */
-    void drawGlass (juce::Graphics& g, const juce::Path& window, juce::Rectangle<float> b)
-    {
+        const float outer = rx + 2.5f * sigma;
         juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (window);
-        g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.17f), 0.0f, b.getY(),
-                                                 juce::Colours::black.withAlpha (0.0f), 0.0f, b.getY() + 10.0f, false));
-        g.fillRect (b.withHeight (10.0f));
-        g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.08f), b.getX(), 0.0f,
-                                                 juce::Colours::black.withAlpha (0.0f), b.getX() + 7.0f, 0.0f, false));
-        g.fillRect (b.withWidth (7.0f));
-        drawReflection (g, b);
+        g.addTransform (juce::AffineTransform::scale (1.0f, (ry + 2.5f * sigma) / outer, cx, cy));
+        juce::ColourGradient grad (colour, cx, cy, colour.withAlpha (0.0f), cx + outer, cy, true);
+        grad.addColour (juce::jlimit (0.0, 1.0, (double) ((rx - sigma) / outer)), colour.withMultipliedAlpha (0.84f));
+        grad.addColour (juce::jlimit (0.0, 1.0, (double) (rx / outer)), colour.withMultipliedAlpha (0.5f));
+        grad.addColour (juce::jlimit (0.0, 1.0, (double) ((rx + sigma) / outer)), colour.withMultipliedAlpha (0.16f));
+        g.setGradientFill (grad);
+        g.fillEllipse (cx - outer, cy - outer, outer * 2.0f, outer * 2.0f);
     }
 
-    /** The glass over a round dial: the ring's shadow, deepest at the upper left, and the reflection. */
-    void drawRoundGlass (juce::Graphics& g, juce::Rectangle<float> e)
+    /** The point where a line from `from` touches the circle on its lower side. */
+    juce::Point<float> lowerTangent (juce::Point<float> from, juce::Point<float> centre, float r)
     {
-        const auto c = e.getCentre();
-        const float r = e.getWidth() * 0.5f;
-        juce::Path disc;
-        disc.addEllipse (e);
-        juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (disc);
-        juce::ColourGradient shade (juce::Colours::transparentBlack, c.x + r * 0.05f, c.y + r * 0.08f,
-                                    juce::Colours::black.withAlpha (0.2f), c.x + r * 1.09f, c.y + r * 0.08f, true);
-        shade.addColour (0.86, juce::Colours::transparentBlack);
-        g.setGradientFill (shade);
-        g.fillEllipse (e);
-        drawReflection (g, e);
+        const auto d = from - centre;
+        const float dist = juce::jmax (r + 0.01f, d.getDistanceFromOrigin());
+        const float a = std::atan2 (d.y, d.x);
+        const float alpha = std::acos (r / dist);
+        const juce::Point<float> p1 (centre.x + r * std::cos (a + alpha), centre.y + r * std::sin (a + alpha));
+        const juce::Point<float> p2 (centre.x + r * std::cos (a - alpha), centre.y + r * std::sin (a - alpha));
+        return p1.y > p2.y ? p1 : p2;
     }
 
-    /** A label on a dial while its section is off. */
-    void drawOffLabel (juce::Graphics& g, juce::Rectangle<float> dial, const char* text, float visibility)
+    // ---- the cassette, drawn in its own box of 296 x 188 (a shell of 100.4 x 63.8 mm)
+    constexpr float W = CassetteView::cassetteW, H = CassetteView::cassetteH;
+    constexpr float hubLeftX = 87.0f, hubRightX = 209.0f, hubY = 89.0f;
+    constexpr float packLeft = 64.0f, packRight = 43.0f;   // side A a little way in
+    constexpr float pxPerMm = W / 100.4f;
+    constexpr float shadowRoom = 24.0f;                    // the shadow below the shell
+
+    /** How fast each hub turns while playing (rad/s): the tape's speed over the radius of its pack. */
+    float hubSpeed (float packRadiusPx) noexcept
     {
-        const auto font = makeFont (11.0f, "Demi Bold").withExtraKerningFactor (0.2f);
-        const auto label = juce::Rectangle<float> (juce::GlyphArrangement::getStringWidth (font, text) + 24.0f, 22.0f).withCentre (dial.getCentre());
-        g.setColour (enamel.withAlpha (visibility));
-        g.fillRoundedRectangle (label, 4.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.12f * visibility));
-        g.drawRoundedRectangle (label.reduced (0.5f), 4.0f, 0.8f);
-        g.setColour (Palette::textFaint.withAlpha (visibility));
-        g.setFont (font);
-        g.drawText (text, label, juce::Justification::centred, false);
+        return (float) (dsp::TapeTuning::speed * 1000.0 / (packRadiusPx / pxPerMm));
     }
 
-    /** v at a fractional position, linearly interpolated. */
-    float sampleAt (const std::vector<float>& v, double t) noexcept
+    struct TapeLook
     {
-        const auto i = (size_t) t;
-        const float f = (float) (t - (double) i);
-        return v[i] + f * (v[i + 1] - v[i]);
+        const char* position;
+        juce::Colour inner, middle, outer;   // the oxide on the pack
+    };
+
+    const TapeLook& lookOf (int type) noexcept
+    {
+        static const TapeLook looks[] = {
+            { "NORMAL POSITION", juce::Colour (0xff6b4634), juce::Colour (0xff553425), juce::Colour (0xff3e241a) },   // ferric: brown
+            { "HIGH POSITION",   juce::Colour (0xff4a3d38), juce::Colour (0xff342a26), juce::Colour (0xff1f1816) },   // chrome: almost black
+            { "METAL POSITION",  juce::Colour (0xff5d5f64), juce::Colour (0xff43454a), juce::Colour (0xff2a2b2f) } }; // metal: dark grey
+        return looks[juce::jlimit (0, 2, type)];
     }
 
-    // ---- the sections ---------------------------------------------------------------------------------
-    const char* sectionName (dsp::Section s)
+    juce::String tauText (double seconds)
     {
-        switch (s)
-        {
-            case dsp::Section::tube:  return "TUBE";
-            case dsp::Section::tape:  return "TAPE";
-            case dsp::Section::codec: break;
-        }
-
-        return "CODEC";
+        return juce::String (juce::roundToInt (seconds * 1.0e6)) + utf8 (" \xc2\xb5s");
     }
 
-    juce::Colour sectionColour (dsp::Section s)
+    juce::String signedDb (double db)
     {
-        switch (s)
-        {
-            case dsp::Section::tube:  return Palette::tube;
-            case dsp::Section::tape:  return Palette::tape;
-            case dsp::Section::codec: break;
-        }
-
-        return Palette::codec;
+        return (db >= 0.0 ? "+" : utf8 ("\xe2\x88\x92")) + juce::String (std::abs (db), 1) + " dB";
     }
 }
 
@@ -249,836 +117,706 @@ void CachedLayer::draw (juce::Graphics& g, int width, int height, const std::fun
 }
 
 //==============================================================================
-void PlateDisplay::fillPlate (juce::Graphics& g) const
+CassetteView::CassetteView (SlitageAudioProcessor& p) : proc (p)
 {
-    if (paintPlate)
+    setInterceptsMouseClicks (true, false);
+}
+
+void CassetteView::resized()
+{
+    under.invalidate();
+    over.invalidate();
+}
+
+float CassetteView::dbToX (float db) const noexcept
+{
+    return meterX0() + (juce::jlimit (meterMinDb, meterMaxDb, db) - meterMinDb) / (meterMaxDb - meterMinDb) * meterW;
+}
+
+void CassetteView::advance (float dt)
+{
+    const int type = choiceOf (proc, params::tapeType, dsp::numTapeTypes);
+    const int deck = choiceOf (proc, params::tapeDeck, dsp::numDecks);
+    const bool on = raw (proc, params::tapeOn) > 0.5f;
+    bool changed = false;
+
+    if (type != shownType || deck != shownDeck || on != shownOn)
+    {
+        if (type != shownType)
+        {
+            under.invalidate();   // the pack's colour and the label
+            over.invalidate();
+        }
+
+        shownType = type;
+        shownDeck = deck;
+        shownOn = on;
+        changed = true;
+    }
+
+    // ---- the record level: the mean since the last look, with the 300 ms of a VU meter
+    auto& tap = proc.getEngine().tape.recordLevel;
+    std::array<double, 2> mean {}, peaks {};
+    tap.take (mean);
+    tap.takePeaks (peaks);
+
+    for (size_t c = 0; c < 2; ++c)
+    {
+        const float before = levelDb[c], peakBefore = peakDb[c];
+        levelLin[c] = approach (levelLin[c], (float) mean[c], dt, 0.065f);
+        levelDb[c] = juce::jlimit (-60.0f, 12.0f, (float) dsp::gainToDb (levelLin[c], -60.0));
+
+        const float p = (float) dsp::gainToDb (peaks[c], -60.0);
+
+        if (p >= peakDb[c])
+        {
+            peakDb[c] = approach (peakDb[c], p, dt, 0.015f);
+            holdTime[c] = 1.0f;
+        }
+        else if (holdTime[c] > 0.0f)
+        {
+            holdTime[c] -= dt;
+        }
+        else
+        {
+            peakDb[c] = juce::jmax (-60.0f, peakDb[c] - 15.0f * dt);
+        }
+
+        changed = changed || std::abs (levelDb[c] - before) > 0.01f || std::abs (peakDb[c] - peakBefore) > 0.01f;
+    }
+
+    // ---- the hubs: they turn while audio comes in, and start and stop like a capstan motor
+    auto& em = proc.getEngine().meters;
+    const auto samples = em.samples.load (std::memory_order_relaxed);
+    const bool advanced = lastSamples >= 0 && samples != lastSamples;
+    lastSamples = samples;
+    const bool signal = em.inRms.load (std::memory_order_relaxed) > 1.0e-4f;   // above -80 dBFS
+    sinceAudio = advanced && signal ? 0.0f : sinceAudio + dt;
+    const bool playing = on && sinceAudio < 0.5f;
+    const float before = speed;
+    speed = approach (speed, playing ? 1.0f : 0.0f, dt, 0.18f);
+
+    if (speed < 1.0e-3f && ! playing)
+        speed = 0.0f;
+
+    if (speed > 0.0f)
+    {
+        angleLeft = std::fmod (angleLeft + hubSpeed (packLeft) * speed * dt, juce::MathConstants<float>::twoPi);
+        angleRight = std::fmod (angleRight + hubSpeed (packRight) * speed * dt, juce::MathConstants<float>::twoPi);
+    }
+
+    if (changed || speed > 0.0f || before > 0.0f)
+        repaint();
+}
+
+void CassetteView::paintCassetteUnder (juce::Graphics& g) const
+{
+    const auto& look = lookOf (shownType);
+    const auto& spec = dsp::tapeTypeSpec ((dsp::TapeType) juce::jlimit (0, dsp::numTapeTypes - 1, shownType));
+
+    softShadow (g, W * 0.5f, H - 4.0f, W * 0.44f, 9.0f, juce::Colour (0, 60, 110).withAlpha (0.3f), 6.0f);
+
+    juce::Path shell;
+    shell.addRoundedRectangle (0.8f, 0.8f, W - 1.6f, H - 1.6f, 11.0f);
+    juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (shell);
+
+    // The clear shell
+    juce::ColourGradient body (juce::Colour (0xfff4fbff).withAlpha (0.78f), 0.0f, 0.0f, juce::Colour (0xffa9d5ee).withAlpha (0.62f), W, H, false);
+    body.addColour (0.55, juce::Colour (0xffcfe9f8).withAlpha (0.55f));
+    g.setGradientFill (body);
+    g.fillRect (0.0f, 0.0f, W, H);
+
+    // The tape packs
+    for (const auto [cx, r] : { std::pair { hubLeftX, packLeft }, std::pair { hubRightX, packRight } })
+    {
+        juce::ColourGradient pack (look.inner.withAlpha (0.93f), cx, hubY, look.outer.withAlpha (0.93f), cx + r, hubY, true);
+        pack.addColour (0.55, look.middle.withAlpha (0.93f));
+        g.setGradientFill (pack);
+        g.fillEllipse (cx - r, hubY - r, 2.0f * r, 2.0f * r);
+        g.setColour (juce::Colours::white.withAlpha (0.05f));
+
+        for (float rr = 22.0f; rr < r; rr += 5.0f)
+            g.drawEllipse (cx - rr, hubY - rr, 2.0f * rr, 2.0f * rr, 1.0f);
+
+        g.setColour (juce::Colour (255, 220, 190).withAlpha (0.22f));
+        g.strokePath (svgArc (cx, hubY, r - 3.0f, -60.0f, 10.0f), juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    // The tape: from the bottom of each pack round the guide rollers and along the front
+    const juce::Point<float> leftRoller (20.0f, 167.0f), rightRoller (W - 20.0f, 167.0f);
+    juce::Path tape;
+    tape.startNewSubPath (lowerTangent (leftRoller.translated (-5.0f, -2.0f), { hubLeftX, hubY }, packLeft));
+    tape.lineTo (leftRoller.translated (-5.0f, -2.0f));
+    tape.lineTo (leftRoller.translated (1.0f, 5.6f));
+    tape.lineTo (rightRoller.translated (-1.0f, 5.6f));
+    tape.lineTo (rightRoller.translated (5.0f, -2.0f));
+    tape.lineTo (lowerTangent (rightRoller.translated (5.0f, -2.0f), { hubRightX, hubY }, packRight));
+    g.setColour (juce::Colour (0xff4a2c20).withAlpha (0.85f));
+    g.strokePath (tape, juce::PathStrokeType (1.6f));
+
+    for (const auto roller : { leftRoller, rightRoller })
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.75f));
+        g.fillEllipse (roller.x - 5.6f, roller.y - 5.6f, 11.2f, 11.2f);
+        g.setColour (juce::Colour (30, 80, 120).withAlpha (0.5f));
+        g.drawEllipse (roller.x - 5.6f, roller.y - 5.6f, 11.2f, 11.2f, 1.0f);
+    }
+
+    // The window between the hubs
+    const juce::Rectangle<float> window (hubLeftX + 26.0f, hubY - 20.0f, hubRightX - hubLeftX - 52.0f, 40.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.18f));
+    g.fillRoundedRectangle (window, 6.0f);
+    g.setColour (juce::Colour (30, 80, 120).withAlpha (0.35f));
+    g.drawRoundedRectangle (window, 6.0f, 1.0f);
+
+    // The head area along the bottom, with its openings
+    juce::Path head;
+    head.startNewSubPath (44.0f, H);
+    head.lineTo (58.0f, 148.0f);
+    head.lineTo (W - 58.0f, 148.0f);
+    head.lineTo (W - 44.0f, H);
+    head.closeSubPath();
+    g.setColour (juce::Colour (210, 234, 248).withAlpha (0.55f));
+    g.fillPath (head);
+    g.setColour (juce::Colour (30, 80, 120).withAlpha (0.45f));
+    g.strokePath (head, juce::PathStrokeType (1.0f));
+    g.setColour (juce::Colour (20, 50, 80).withAlpha (0.28f));
+
+    for (const auto [x, w] : { std::pair { 92.0f, 15.0f }, std::pair { W * 0.5f - 16.0f, 32.0f }, std::pair { W - 107.0f, 15.0f } })
+        g.fillRoundedRectangle (x, 161.0f, w, 18.0f, 2.0f);
+
+    g.setColour (juce::Colour (20, 50, 80).withAlpha (0.3f));
+
+    for (const float x : { 76.0f, W - 76.0f })
+        g.fillEllipse (x - 4.4f, 169.0f - 4.4f, 8.8f, 8.8f);
+
+    // The label: written by hand, with the tape printed on its stripe
+    const juce::Rectangle<float> label (18.0f, 9.0f, 260.0f, 36.0f);
+    juce::Path labelShape;
+    labelShape.addRoundedRectangle (label, 4.0f);
+    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.96f), 0.0f, label.getY(),
+                                             juce::Colour (0xffeef3f6).withAlpha (0.96f), 0.0f, label.getBottom(), false));
+    g.fillPath (labelShape);
+    {
+        juce::Graphics::ScopedSaveState stripeState (g);
+        g.reduceClipRegion (labelShape);
+        g.setColour (juce::Colour (0xffffa53a).withAlpha (0.95f));
+        g.fillRect (label.withTop (36.0f));
+    }
+    g.setColour (juce::Colour (30, 80, 120).withAlpha (0.25f));
+    g.strokePath (labelShape, juce::PathStrokeType (0.8f));
+
+    g.setColour (juce::Colour (0xff1d4f9a));
+    g.setFont (juce::Font (juce::FontOptions ("Bradley Hand", "Bold", 19.0f)));
+    g.drawSingleLineText ("Slitage mix", 28, 31);
+    g.setColour (juce::Colour (0xfff28a0c));
+    g.setFont (makeFont (15.0f, "Bold"));
+    g.drawSingleLineText ("A", 252, 31);
+
+    const auto stripe = "TYPE " + juce::String (spec.name).fromFirstOccurrenceOf (" ", false, false) + utf8 (" \xc2\xb7 ") + look.position
+                        + utf8 (" \xc2\xb7 ") + tauText (spec.replayTau) + utf8 (" \xc2\xb7 C60");
+    g.setColour (juce::Colours::white);
+    g.setFont (makeFont (6.4f, "Bold").withExtraKerningFactor (0.055f));
+    g.drawSingleLineText (stripe, 148, 43, juce::Justification::horizontallyCentred);
+
+    // Screws
+    for (const auto [x, y] : { std::pair { 11.0f, 11.0f }, std::pair { W - 11.0f, 11.0f }, std::pair { 11.0f, H - 11.0f },
+                               std::pair { W - 11.0f, H - 11.0f }, std::pair { W * 0.5f, 134.0f } })
+    {
+        g.setColour (juce::Colour (0xffe9f1f6));
+        g.fillEllipse (x - 3.6f, y - 3.6f, 7.2f, 7.2f);
+        g.setColour (juce::Colour (30, 70, 110).withAlpha (0.55f));
+        g.drawEllipse (x - 3.6f, y - 3.6f, 7.2f, 7.2f, 0.9f);
+        g.setColour (juce::Colour (30, 70, 110).withAlpha (0.6f));
+        g.drawLine (x - 2.0f, y, x + 2.0f, y, 0.9f);
+        g.drawLine (x, y - 2.0f, x, y + 2.0f, 0.9f);
+    }
+}
+
+void CassetteView::paintHub (juce::Graphics& g, juce::Point<float> c, float angle) const
+{
+    g.setColour (juce::Colours::white.withAlpha (0.92f));
+    g.fillEllipse (c.x - 19.0f, c.y - 19.0f, 38.0f, 38.0f);
+    g.setColour (juce::Colour (30, 80, 120).withAlpha (0.55f));
+    g.drawEllipse (c.x - 19.0f, c.y - 19.0f, 38.0f, 38.0f, 1.2f);
+    g.setColour (juce::Colour (0xffdbeaf3));
+    g.fillEllipse (c.x - 12.5f, c.y - 12.5f, 25.0f, 25.0f);
+    g.setColour (juce::Colour (30, 80, 120).withAlpha (0.55f));
+    g.drawEllipse (c.x - 12.5f, c.y - 12.5f, 25.0f, 25.0f, 1.0f);
+
+    // Six teeth, turning with the hub
+    for (int i = 0; i < 6; ++i)
+    {
+        const float a = angle + juce::degreesToRadians ((float) i * 60.0f + 15.0f);
+        const juce::Line<float> tooth (c.x + 12.5f * std::sin (a), c.y - 12.5f * std::cos (a), c.x + 7.4f * std::sin (a), c.y - 7.4f * std::cos (a));
+        juce::Path p;
+        p.startNewSubPath (tooth.getStart());
+        p.lineTo (tooth.getEnd());
+        g.setColour (juce::Colours::white);
+        g.strokePath (p, juce::PathStrokeType (3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (juce::Colour (30, 80, 120).withAlpha (0.35f));
+        g.strokePath (p, juce::PathStrokeType (0.8f));
+    }
+}
+
+void CassetteView::paintCassetteOver (juce::Graphics& g) const
+{
+    // The gloss over the shell, and its edges
+    juce::Path shell;
+    shell.addRoundedRectangle (0.8f, 0.8f, W - 1.6f, H - 1.6f, 11.0f);
     {
         juce::Graphics::ScopedSaveState state (g);
-        g.addTransform (juce::AffineTransform::translation ((float) -getX(), (float) -getY()));
-        paintPlate (g);
+        g.reduceClipRegion (shell);
+        juce::Path gloss;
+        gloss.startNewSubPath (0.0f, 0.0f);
+        gloss.lineTo (W * 0.78f, 0.0f);
+        gloss.lineTo (W * 0.36f, H);
+        gloss.lineTo (0.0f, H);
+        gloss.closeSubPath();
+        juce::ColourGradient shine (juce::Colours::white.withAlpha (0.85f * 0.55f), 0.0f, 0.0f, juce::Colours::white.withAlpha (0.0f), 0.6f * W, H, false);
+        shine.addColour (0.45, juce::Colours::white.withAlpha (0.18f * 0.55f));
+        shine.addColour (0.46, juce::Colours::white.withAlpha (0.0f));
+        g.setGradientFill (shine);
+        g.fillPath (gloss);
     }
-    else
-    {
-        g.fillAll (Palette::panel);
-    }
+
+    g.setColour (juce::Colour (25, 85, 135).withAlpha (0.62f));
+    g.drawRoundedRectangle (0.8f, 0.8f, W - 1.6f, H - 1.6f, 11.0f, 1.4f);
+    g.setColour (juce::Colours::white.withAlpha (0.85f));
+    g.drawRoundedRectangle (3.6f, 3.6f, W - 7.2f, H - 7.2f, 8.6f, 1.0f);
 }
 
-//==============================================================================
-VuMeterView::VuMeterView (SlitageAudioProcessor& p) : proc (p)
+void CassetteView::paint (juce::Graphics& g)
 {
-    // What came in while no one was looking is not the level now
-    std::array<double, 2> stale {};
-    proc.getEngine().tube.vu.take (stale);
-
-    setTooltip ("Grid level, VU ballistics (IEC 60268-17). 0 VU: the peaks of a sine reach the grid-current point.");
-}
-
-VuMeterView::Geometry VuMeterView::geometry() const
-{
-    Geometry geo;
-    geo.bezel = getLocalBounds().toFloat().withTrimmedBottom (legendHeight);
-    geo.face = geo.bezel.reduced (frameWidth);   // the opening of drawFrame()
-    const auto f = geo.face;
-    geo.capRadius = juce::jlimit (7.0f, 12.0f, f.getHeight() * 0.055f);
-
-    // As large as the dial allows, with room outside the scale for the numbers and the - and + signs, and
-    // the washer over the pivot whole above the bottom edge. On a narrow dial the pivot comes up halfway
-    // towards the scale, so the dial is not empty at the top.
-    constexpr float outside = 26.0f, margin = 10.0f;
-    const float lowest = f.getBottom() - geo.capRadius - 5.0f;
-    const float byWidth = (f.getWidth() * 0.5f - 10.0f) / std::sin (vuMaxAngle + 0.1f) - outside;
-    const float byHeight = lowest - f.getY() - outside - margin;
-    geo.radius = juce::jmax (30.0f, juce::jmin (byWidth, byHeight));
-    geo.pivot = { f.getCentreX(), lowest - 0.5f * (byHeight - geo.radius) };
-    return geo;
-}
-
-void VuMeterView::advance (float dt)
-{
-    auto& tap = proc.getEngine().tube.vu;
-    std::array<double, 2> mean {};
-
-    if (tap.take (mean) > 0)
+    // ---- the cassette
     {
-        input = std::max (mean[0], mean[1]);
-        sinceAudio = 0.0f;
-    }
-    else if ((sinceAudio += dt) > 0.25f)
-    {
-        input = 0.0;   // no audio for a while: the host has stopped, and the needle returns to rest
+        juce::Graphics::ScopedSaveState state (g);
+        g.addTransform (juce::AffineTransform::translation (cassetteX, cassetteY));
+
+        if (! shownOn)
+            g.beginTransparencyLayer (0.5f);
+
+        under.draw (g, (int) W, (int) (H + shadowRoom), [this] (juce::Graphics& lg) { paintCassetteUnder (lg); });
+        paintHub (g, { hubLeftX, hubY }, angleLeft);
+        paintHub (g, { hubRightX, hubY }, angleRight);
+        over.draw (g, (int) W, (int) H, [this] (juce::Graphics& lg) { paintCassetteOver (lg); });
+
+        if (! shownOn)
+            g.endTransparencyLayer();
     }
 
-    // Between blocks of audio the input is held, so large host buffers do not make the needle pulse
-    needle.advance (input, (double) dt);
+    // ---- the record level
+    const auto& spec = dsp::tapeTypeSpec ((dsp::TapeType) juce::jlimit (0, dsp::numTapeTypes - 1, shownType));
+    g.setColour (Palette::ink2);
+    g.setFont (makeFont (12.5f, true));
+    g.drawText ("Record level", juce::Rectangle<float> (meterX0(), meterY, 180.0f, 16.0f), juce::Justification::centredLeft, false);
 
-    const bool on = raw (proc, params::tubeOn) > 0.5f;
-    dim = approach (dim, on ? 0.0f : 1.0f, dt, 0.08f);
-    const float angle = vuAngle (needle.deflection());
+    const char* names[] = { "L", "R" };
 
-    if (std::abs (angle - paintedAngle) > 2.0e-4f || std::abs (dim - paintedDim) > 0.004f)
+    for (int c = 0; c < 2; ++c)
     {
-        paintedAngle = angle;
-        paintedDim = dim;
-        repaint();
-    }
-}
+        const float y = meterY + 26.0f + 22.0f * (float) c;
+        g.setColour (Palette::ink3);
+        g.setFont (makeFont (11.0f, "Bold"));
+        g.drawText (names[c], juce::Rectangle<float> (meterX, y - 1.0f, 14.0f, 15.0f), juce::Justification::centredLeft, false);
 
-void VuMeterView::paintFace (juce::Graphics& g, const Geometry& geo) const
-{
-    drawFrame (g, geo.bezel, 11u);
+        const juce::Rectangle<float> track (meterX0(), y, meterW, 13.0f);
+        juce::Path shape;
+        shape.addRoundedRectangle (track, 6.5f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffe9f4fb), 0.0f, track.getY(), juce::Colours::white, 0.0f, track.getBottom(), false));
+        g.fillPath (shape);
 
-    const auto f = geo.face;
-    const float R = geo.radius;
-    juce::Path dial;
-    dial.addRoundedRectangle (f, geo.faceCorner);
-    fillEnamel (g, dial, f);
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (shape);
+        const float fill = dbToX (levelDb[(size_t) c]) - track.getX();
 
-    const auto ink = Palette::meterInk, red = Palette::meterRed;
+        if (fill > 0.5f && shownOn)
+        {
+            // The colours lie along the whole scale: green to 0, yellow, orange and red above
+            juce::ColourGradient grad (juce::Colour (0xff46c9f2), track.getX(), 0.0f, juce::Colour (0xfff0482b), track.getRight(), 0.0f, false);
+            grad.addColour (0.5, juce::Colour (0xff43d08f));
+            grad.addColour (0.66, juce::Colour (0xffa6d93a));
+            grad.addColour (0.74, juce::Colour (0xffffc03c));
+            grad.addColour (0.82, juce::Colour (0xffff8a2a));
+            const auto lit = track.withWidth (juce::jmax (fill, 6.0f));
+            g.setGradientFill (grad);
+            g.fillRoundedRectangle (lit, 6.5f);
+            g.setColour (juce::Colours::white.withAlpha (0.55f));
+            g.fillRoundedRectangle (lit.withTrimmedTop (1.0f).withHeight (track.getHeight() * 0.45f).reduced (1.0f, 0.0f), 3.0f);
+        }
 
-    auto arc = [&] (double d0, double d1, float r, float thickness, juce::Colour c)
-    {
-        juce::Path p;
-        p.addCentredArc (geo.pivot.x, geo.pivot.y, r, r, 0.0f, vuAngle (d0), vuAngle (d1), true);
-        g.setColour (c);
-        g.strokePath (p, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-    };
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0, 60, 110).withAlpha (0.3f), 0.0f, track.getY(),
+                                                 juce::Colour (0, 60, 110).withAlpha (0.0f), 0.0f, track.getY() + 3.5f, false));
+        g.fillRect (track.withHeight (4.0f));
 
-    // The mirror under the needle's path, as on a precision meter: the needle is read where it covers its
-    // own reflection, so the eye is straight in front of it and the reading has no parallax. It mirrors
-    // the room in soft bands, like the silver around it.
-    {
-        const auto band = vuMirror (geo);
-        const auto b = band.getBounds();
-        juce::ColourGradient mirror (juce::Colour (0xffc3c8cd), b.getX(), 0.0f, juce::Colour (0xffb4bac0), b.getRight(), 0.0f, false);
-        mirror.addColour (0.22, juce::Colour (0xffe9ecee));
-        mirror.addColour (0.36, juce::Colour (0xfffbfcfc));
-        mirror.addColour (0.44, juce::Colour (0xffa1a8af));
-        mirror.addColour (0.63, juce::Colour (0xffdfe3e6));
-        mirror.addColour (0.8, juce::Colour (0xff9ea5ac));
-        g.setGradientFill (mirror);
-        g.fillPath (band);
-        g.setColour (juce::Colours::black.withAlpha (0.28f));
-        g.strokePath (band, juce::PathStrokeType (0.6f));
-    }
+        if (shownOn && peakDb[(size_t) c] > meterMinDb)
+        {
+            const float px = dbToX (peakDb[(size_t) c]);
+            const juce::Rectangle<float> marker (px - 1.5f, y + 2.0f, 3.0f, 9.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.8f));
+            g.fillRoundedRectangle (marker.expanded (1.0f), 2.0f);
+            g.setColour (Palette::amber);
+            g.fillRoundedRectangle (marker, 1.5f);
+        }
 
-    // The red zone above 0 VU, and the scale line from -20 to +3
-    arc (1.0, vuScaleEnd, R + 2.0f, 3.5f, red);
-    arc (vuToDeflection (-20.0), vuScaleEnd, R, 1.0f, ink);
-
-    struct Mark
-    {
-        float vu;
-        bool major;
-    };
-
-    static constexpr Mark marks[] = { { -20.0f, true }, { -10.0f, true }, { -9.0f, false }, { -8.0f, false }, { -7.0f, true },
-                                      { -6.0f, false }, { -5.0f, true }, { -4.0f, false }, { -3.0f, true }, { -2.5f, false },
-                                      { -2.0f, true }, { -1.5f, false }, { -1.0f, true }, { -0.5f, false }, { 0.0f, true },
-                                      { 0.5f, false }, { 1.0f, true }, { 1.5f, false }, { 2.0f, true }, { 2.5f, false },
-                                      { 3.0f, true } };
-    const auto numberFont = makeFont (juce::jlimit (10.0f, 13.5f, R * 0.082f), "Medium");
-    g.setFont (numberFont);
-
-    for (const auto& m : marks)
-    {
-        const float a = vuAngle (vuToDeflection (m.vu));
-        const float length = m.major ? 10.0f : 5.5f;
-        g.setColour (m.vu >= 0.0f ? red : ink);
-        g.drawLine (juce::Line<float> (geo.at (a, R), geo.at (a, R + length)), m.major ? 1.2f : 0.8f);
-
-        if (m.major)
-            g.drawText (juce::String (juce::roundToInt (std::abs (m.vu))),
-                        juce::Rectangle<float> (30.0f, 16.0f).withCentre (geo.at (a, R + length + 9.0f)),
-                        juce::Justification::centred, false);
+        g.setColour (juce::Colour (0, 80, 140).withAlpha (0.22f));
+        g.strokePath (shape, juce::PathStrokeType (1.0f));
     }
 
-    g.setFont (makeFont (numberFont.getHeight() * 1.35f, "Medium"));
-    g.setColour (ink);
-    g.drawText (utf8 ("\xe2\x80\x93"), juce::Rectangle<float> (24.0f, 20.0f).withCentre (geo.at (vuAngle (vuToDeflection (-20.0)) - 0.12f, R + 19.0f)),
-                juce::Justification::centred, false);
-    g.setColour (red);
-    g.drawText ("+", juce::Rectangle<float> (24.0f, 20.0f).withCentre (geo.at (vuAngle (vuScaleEnd) + 0.11f, R + 19.0f)),
-                juce::Justification::centred, false);
-
-    // The percent scale inside the mirror: the needle reads voltage, so 50 % is -6 VU and 10 % is -20 VU
-    const float rp = R - 13.0f;
-    arc (0.0, 1.0, rp, 0.7f, ink.withAlpha (0.55f));
-    g.setFont (makeFont (juce::jlimit (8.5f, 10.0f, R * 0.06f), "Medium"));
-
-    for (int pct = 0; pct <= 100; pct += 20)
+    // The tape's MOL, marked under the bars
     {
-        const float a = vuAngle (pct / 100.0);
-        g.setColour (ink.withAlpha (0.55f));
-        g.drawLine (juce::Line<float> (geo.at (a, rp), geo.at (a, rp - 4.5f)), 0.8f);
-        g.setColour (ink.withAlpha (0.62f));
-        g.drawText (juce::String (pct), juce::Rectangle<float> (28.0f, 12.0f).withCentre (geo.at (a, rp - 12.0f)),
+        const float x = dbToX ((float) spec.molDb), y = meterY + 64.0f;
+        juce::Path mark;
+        mark.addTriangle (x, y, x - 3.5f, y + 5.0f, x + 3.5f, y + 5.0f);
+        g.setColour (Accents::cassette.deep);
+        g.fillPath (mark);
+    }
+
+    g.setFont (makeFont (10.5f, true));
+
+    for (const auto [db, text] : { std::pair { -20.0f, "-20" }, std::pair { -10.0f, "-10" }, std::pair { -5.0f, "-5" },
+                                   std::pair { 0.0f, "0" }, std::pair { 3.0f, "+3" }, std::pair { 6.0f, "+6" } })
+    {
+        const float x = dbToX (db);
+        g.setColour (db == 0.0f ? Palette::ink : Palette::ink3);
+        g.drawText (juce::String (text).replace ("-", utf8 ("\xe2\x88\x92")), juce::Rectangle<float> (x - 15.0f, meterY + 70.0f, 30.0f, 14.0f),
                     juce::Justification::centred, false);
     }
 
-    g.setColour (ink);
-    g.setFont (makeFont (juce::jlimit (14.0f, 20.0f, f.getHeight() * 0.085f), "Medium").withExtraKerningFactor (0.18f));
-    g.drawText ("VU", juce::Rectangle<float> (120.0f, 40.0f).withCentre (geo.at (0.0f, R * 0.45f)), juce::Justification::centred, false);
-
-    // What it measures, engraved in the silver below the instrument
-    engrave (g, "GRID LEVEL", getLocalBounds().toFloat().removeFromBottom (legendHeight).withTrimmedLeft (4.0f).withTrimmedTop (2.0f),
-             juce::Justification::centredLeft);
-}
-
-void VuMeterView::paint (juce::Graphics& g)
-{
-    fillPlate (g);
-    const auto geo = geometry();
-    face.draw (g, getWidth(), getHeight(), [this, &geo] (juce::Graphics& fg) { paintFace (fg, geo); });
-
-    juce::Path window;
-    window.addRoundedRectangle (geo.face, geo.faceCorner);
-    juce::Graphics::ScopedSaveState state (g);
-    g.reduceClipRegion (window);
-
-    // The needle and its shadow on the dial. Seen straight on, as a screen always is, the needle covers
-    // its reflection in the mirror.
-    const float a = vuAngle (needle.deflection());
-    auto shape = vuNeedle (geo.radius + 11.0f);
-    shape.applyTransform (juce::AffineTransform::rotation (a).translated (geo.pivot));
-
-    g.setColour (juce::Colours::black.withAlpha (0.14f));
-    g.fillPath (shape, juce::AffineTransform::translation (2.0f, 2.6f));
-
-    // Blued steel: deep blue, lighter where the edge on the lit side catches the light
-    const juce::Point<float> across (std::cos (a), std::sin (a));
-    juce::ColourGradient steel (bluedLight, geo.pivot.x - across.x * 1.8f, geo.pivot.y - across.y * 1.8f,
-                                bluedDark, geo.pivot.x + across.x * 1.8f, geo.pivot.y + across.y * 1.8f, false);
-    steel.addColour (0.45, bluedSteel);
-    g.setGradientFill (steel);
-    g.fillPath (shape);
-
-    // A flat washer of silver over the pivot, turned on a lathe, with a blued screw in the middle
-    const float wr = geo.capRadius;
-    const auto washer = juce::Rectangle<float> (wr * 2.0f, wr * 2.0f).withCentre (geo.pivot);
-    g.setColour (juce::Colours::black.withAlpha (0.2f));
-    g.fillEllipse (washer.translated (1.2f, 1.8f));
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff8f9fa), washer.getX() + wr * 0.62f, washer.getY() + wr * 0.55f,
-                                             juce::Colour (0xff8f969d), washer.getRight(), washer.getBottom(), true));
-    g.fillEllipse (washer);
-    g.setColour (juce::Colours::black.withAlpha (0.07f));
-    g.drawEllipse (washer.reduced (wr * 0.22f), 0.6f);
-    g.drawEllipse (washer.reduced (wr * 0.42f), 0.6f);
-    silver::drawBlotches (g, washer, 77u, 0.6f);
-    g.setColour (juce::Colours::black.withAlpha (0.42f));
-    g.drawEllipse (washer.reduced (0.4f), 0.8f);
-
-    const auto screw = juce::Rectangle<float> (wr * 0.6f, wr * 0.6f).withCentre (geo.pivot);
-    g.setGradientFill (juce::ColourGradient (bluedLight, screw.getX(), screw.getY(), bluedDark, screw.getRight(), screw.getBottom(), false));
-    g.fillEllipse (screw);
-    g.setColour (juce::Colours::black.withAlpha (0.35f));
-    g.drawEllipse (screw, 0.5f);
-
-    // Switched off: the dial fades behind the glass
-    if (dim > 0.002f)
+    // ---- the tape's and the deck's data
     {
-        g.setColour (enamel.withAlpha (0.55f * dim));
-        g.fillPath (window);
+        const auto& deck = dsp::deckSpec ((dsp::Deck) juce::jlimit (0, dsp::numDecks - 1, shownDeck));
+        const juce::Rectangle<float> box (340.0f, 116.0f, 192.0f, 64.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.92f), 0.0f, box.getY(),
+                                                 juce::Colour (240, 248, 254).withAlpha (0.85f), 0.0f, box.getBottom(), false));
+        g.fillRoundedRectangle (box, 11.0f);
+        g.setColour (juce::Colour (0, 85, 150).withAlpha (0.2f));
+        g.drawRoundedRectangle (box.expanded (0.5f), 11.5f, 1.0f);
+
+        const auto regular = makeFont (11.0f, "Medium"), bold = makeFont (11.0f, "Demi Bold");
+        const auto dot = utf8 (" \xc2\xb7 ");
+        juce::AttributedString text;
+        text.setLineSpacing (16.5f - 11.0f * 1.25f);
+        auto add = [&] (const juce::String& s, bool strong) { text.append (s, strong ? bold : regular, strong ? Palette::ink : Palette::ink2); };
+        add (spec.name, true);
+        add (dot + spec.material + dot + tauText (spec.replayTau) + "\n", false);
+        add ("MOL ", false);
+        add (signedDb (spec.molDb), true);
+        add (dot + "SOL 10k ", false);
+        add (signedDb (spec.solDb) + "\n", true);
+        add ("Wow & flutter ", false);
+        add (juce::String (deck.wowFlutterWrms * 100.0, 3).trimCharactersAtEnd ("0") + " %", true);
+        add (" WRMS", false);
+        text.setWordWrap (juce::AttributedString::none);
+        text.draw (g, box.reduced (11.0f, 7.0f));
     }
 
-    drawGlass (g, window, geo.face);
+    drawWellShine (g, getLocalBounds().toFloat());
+}
+
+void CassetteView::mouseMove (const juce::MouseEvent& e)
+{
+    mouse = e.position;
+}
+
+juce::String CassetteView::getTooltip()
+{
+    if (mouse.x < meterX - 4.0f)
+        return utf8 ("A compact cassette at 4.76 cm/s. The hubs turn while audio plays.");
+
+    if (mouse.y < 108.0f)
+        return utf8 ("Record level: the signal to the tape, 0 dB = the reference level (200 nWb/m). "
+                     "The orange mark is the tape's MOL, where 400 Hz has 3 % third harmonic.");
+
+    return utf8 ("The tape: its MOL and its SOL at 10 kHz (dB re 200 nWb/m) and its replay equalisation. "
+                 "The deck: its own wow and flutter (weighted RMS), before WOW and FLUTTER.");
 }
 
 //==============================================================================
-ScopeView::ScopeView (SlitageAudioProcessor& p) : proc (p)
+SpectrumView::SpectrumView (SlitageAudioProcessor& p) : proc (p)
 {
-    logPerDivision = std::log (scopeSteps[(size_t) step]);
-    setTooltip ("Tape input (grey) and output (blue), time-aligned. 2 ms per division.");
+    shownIn.fill (floorDb - 6.0f);
+    shownOut.fill (floorDb - 6.0f);
+    targetIn.fill (floorDb - 6.0f);
+    targetOut.fill (floorDb - 6.0f);
 }
 
-juce::Rectangle<float> ScopeView::screenArea() const
+float SpectrumView::barEdgeHz (int bar) noexcept
 {
-    return getLocalBounds().toFloat().withTrimmedBottom (legendHeight).reduced (frameWidth);   // the opening of drawFrame()
+    return minHz * std::pow (maxHz / minHz, (float) bar / (float) numBars);
 }
 
-float ScopeView::capture()
+juce::Rectangle<float> SpectrumView::plotArea() const noexcept
 {
-    auto& tap = proc.getEngine().tapeScope;
-    const double fs = tap.getSampleRate();
-
-    if (std::abs (fs - rate) > 0.5 || in.empty())
-    {
-        rate = fs;
-        window = juce::jmax (64, juce::roundToInt (divisionsX * secondsPerDivision * fs));
-        search = juce::jmax (64, juce::roundToInt (0.025 * fs));
-        const auto n = (size_t) (window + search + 2);
-        in.assign (n, 0.0f);
-        out.assign (n, 0.0f);
-        lowpassed.assign (n, 0.0f);
-        lastWritten = -1;
-        hasSignature = false;
-    }
-
-    const int n = (int) in.size();
-    const int64_t written = tap.read (in.data(), out.data(), n);
-
-    if (written == lastWritten)
-        return -1.0f;
-
-    lastWritten = written;
-
-    // The trigger follows the input with its DC removed and its treble filtered off (two one-pole
-    // lowpasses at 250 Hz), so it locks to the fundamental and not to the detail.
-    double sum = 0.0;
-
-    for (int i = 0; i < n; ++i)
-        sum += in[(size_t) i];
-
-    const float dc = (float) (sum / n);
-    const float a = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 250.0f / (float) rate);
-    float s1 = in[0] - dc, s2 = s1;
-    double energy = 0.0;
-
-    for (int i = 0; i < n; ++i)
-    {
-        s1 += a * ((in[(size_t) i] - dc) - s1);
-        s2 += a * (s1 - s2);
-        lowpassed[(size_t) i] = s2;
-        energy += (double) s2 * s2;
-    }
-
-    const float hysteresis = 0.2f * (float) std::sqrt (energy / n);
-
-    // Rising zero crossings in the search span, at a fraction of a sample (the newest 24 are kept)
-    constexpr int maxCandidates = 24;
-    std::array<double, maxCandidates> found {};
-    int numFound = 0;
-    bool armed = false;
-
-    if (hysteresis > 1.0e-7f)
-    {
-        for (int i = 1; i <= search; ++i)
-        {
-            const float x0 = lowpassed[(size_t) i - 1], x1 = lowpassed[(size_t) i];
-
-            if (x0 < -hysteresis)
-                armed = true;
-
-            if (armed && x0 < 0.0f && x1 >= 0.0f)
-            {
-                found[(size_t) (numFound++ % maxCandidates)] = (double) (i - 1) + (double) (x0 / (x0 - x1));
-                armed = false;
-            }
-        }
-    }
-
-    // Of those, the one whose waveform looks most like the last picture (all else equal, the newest)
-    auto signatureOf = [&] (double t, std::array<float, signatureLength>& sig)
-    {
-        for (int k = 0; k < signatureLength; ++k)
-            sig[(size_t) k] = sampleAt (lowpassed, t + ((double) k + 0.5) * window / signatureLength);
-    };
-
-    double start = (double) search;   // no trigger: the newest stretch
-    std::array<float, signatureLength> candidate {}, best {};
-    signatureOf (start, best);
-    double bestScore = 1.0e30;
-
-    for (int c = 0; c < std::min (numFound, maxCandidates); ++c)
-    {
-        const double t = found[(size_t) c];
-        signatureOf (t, candidate);
-        double score = 0.15 * (search - t) / search;
-
-        if (hasSignature)
-        {
-            double d = 0.0, e = 1.0e-20;
-
-            for (size_t k = 0; k < (size_t) signatureLength; ++k)
-            {
-                const double diff = (double) candidate[k] - signature[k];
-                d += diff * diff;
-                e += (double) candidate[k] * candidate[k] + (double) signature[k] * signature[k];
-            }
-
-            score += d / e;
-        }
-
-        if (score < bestScore)
-        {
-            bestScore = score;
-            start = t;
-            best = candidate;
-        }
-    }
-
-    signature = best;
-    hasSignature = true;
-
-    // Each column: the lowest and highest value in its slice of time
-    const double perColumn = (double) window / columns;
-    float peak = 0.0f;
-
-    auto fill = [&] (const std::vector<float>& v, Trace& trace)
-    {
-        for (int c = 0; c < columns; ++c)
-        {
-            const double t0 = start + c * perColumn, t1 = t0 + perColumn;
-            const float first = sampleAt (v, t0), last = sampleAt (v, t1);
-            float lo = juce::jmin (first, last), hi = juce::jmax (first, last);
-
-            for (auto i = (size_t) std::ceil (t0); (double) i < t1; ++i)
-            {
-                lo = juce::jmin (lo, v[i]);
-                hi = juce::jmax (hi, v[i]);
-            }
-
-            trace.lo[(size_t) c] = lo - dc;
-            trace.hi[(size_t) c] = hi - dc;
-            peak = juce::jmax (peak, std::abs (lo - dc), std::abs (hi - dc));
-        }
-    };
-
-    fill (in, targetIn);
-    fill (out, targetOut);
-
-    if (! hasFrame)
-    {
-        shownIn = targetIn;
-        shownOut = targetOut;
-        hasFrame = true;
-    }
-
-    return peak;
+    // The axis runs from x 16 to the width less 16, the bars from -72 dB at y 158 to -6 dB at y 46
+    return { 16.0f, 46.0f, (float) getWidth() - 32.0f, 112.0f };
 }
 
-void ScopeView::advance (float dt)
+float SpectrumView::hzToX (float hz) const noexcept
 {
-    sinceCapture += dt;
-    const float peak = capture();
-
-    if (peak >= 0.0f)
-    {
-        // The height: one step up at once when the music gets louder, down after 1.5 s when it gets quieter
-        const float elapsed = sinceCapture;
-        sinceCapture = 0.0f;
-        recentPeak = juce::jmax (peak, recentPeak * std::exp (-elapsed / 1.5f));
-        int wanted = (int) scopeSteps.size() - 1;
-
-        for (int i = 0; i < (int) scopeSteps.size(); ++i)
-        {
-            if (recentPeak <= scopeSteps[(size_t) i] * 3.6f * (i < step ? 0.8f : 1.0f))
-            {
-                wanted = i;
-                break;
-            }
-        }
-
-        if (wanted > step)
-        {
-            step = wanted;
-            lowerFor = 0.0f;
-        }
-        else if (wanted < step && (lowerFor += elapsed) > 1.5f)
-        {
-            step = wanted;
-            lowerFor = 0.0f;
-        }
-        else if (wanted == step)
-        {
-            lowerFor = 0.0f;
-        }
-    }
-
-    // The picture moves towards the newest one, like the afterglow of a phosphor screen
-    const float k = 1.0f - std::exp (-dt / 0.06f);
-    float moved = 0.0f;
-
-    auto follow = [&] (std::array<float, columns>& shown, const std::array<float, columns>& target)
-    {
-        for (size_t c = 0; c < (size_t) columns; ++c)
-        {
-            const float d = (target[c] - shown[c]) * k;
-            shown[c] += d;
-            moved = juce::jmax (moved, std::abs (d));
-        }
-    };
-
-    follow (shownIn.lo, targetIn.lo);
-    follow (shownIn.hi, targetIn.hi);
-    follow (shownOut.lo, targetOut.lo);
-    follow (shownOut.hi, targetOut.hi);
-
-    const float previousLog = logPerDivision, previousAlpha = traceAlpha;
-    logPerDivision = approach (logPerDivision, std::log (scopeSteps[(size_t) step]), dt, 0.15f);
-    traceAlpha = approach (traceAlpha, raw (proc, params::tapeOn) > 0.5f ? 1.0f : 0.0f, dt, 0.08f);
-
-    if (needsPaint || (hasFrame && moved > std::exp (logPerDivision) * 0.002f)
-        || std::abs (logPerDivision - previousLog) > 1.0e-4f || std::abs (traceAlpha - previousAlpha) > 1.0e-3f)
-    {
-        needsPaint = false;
-        repaint();
-    }
+    const auto r = plotArea();
+    return r.getX() + std::log (juce::jlimit (minHz, maxHz, hz) / minHz) / std::log (maxHz / minHz) * r.getWidth();
 }
 
-void ScopeView::paintScreen (juce::Graphics& g) const
+float SpectrumView::dbToY (float db) const noexcept
 {
-    auto bounds = getLocalBounds().toFloat();
-    const auto s = drawFrame (g, bounds.withTrimmedBottom (legendHeight), 21u);
-    juce::Path dial;
-    dial.addRoundedRectangle (s, 4.0f);
-    fillEnamel (g, dial, s);
-
-    // The graticule, printed finely: ten by eight divisions, and the centre lines in fifths
-    const float dx = s.getWidth() / (float) divisionsX, dy = s.getHeight() / (float) divisionsY;
-    const float cx = s.getCentreX(), cy = s.getCentreY();
-    g.setColour (juce::Colours::black.withAlpha (0.09f));
-
-    for (int i = 1; i < divisionsX; ++i)
-        if (i != divisionsX / 2)
-            g.fillRect (s.getX() + (float) i * dx - 0.3f, s.getY(), 0.6f, s.getHeight());
-
-    for (int j = 1; j < divisionsY; ++j)
-        if (j != divisionsY / 2)
-            g.fillRect (s.getX(), s.getY() + (float) j * dy - 0.3f, s.getWidth(), 0.6f);
-
-    g.setColour (juce::Colours::black.withAlpha (0.2f));
-    g.fillRect (s.getX(), cy - 0.4f, s.getWidth(), 0.8f);
-    g.fillRect (cx - 0.4f, s.getY(), 0.8f, s.getHeight());
-
-    for (int i = 1; i < divisionsX * 5; ++i)
-        g.fillRect (s.getX() + (float) i * dx / 5.0f - 0.3f, cy - 2.5f, 0.6f, 5.0f);
-
-    for (int j = 1; j < divisionsY * 5; ++j)
-        g.fillRect (cx - 2.5f, s.getY() + (float) j * dy / 5.0f - 0.3f, 5.0f, 0.6f);
-
-    // The keys to the traces and the time base, engraved in the silver below the instrument
-    const auto legend = bounds.removeFromBottom (legendHeight).withTrimmedTop (2.0f).reduced (4.0f, 0.0f);
-    const float y = legend.getCentreY();
-    const float w = engraveKey (g, "IN", inkIn, { legend.getX(), y });
-    engraveKey (g, "OUT", inkTape, { legend.getX() + w + 14.0f, y });
-    engrave (g, juce::String (juce::roundToInt (secondsPerDivision * 1000.0)) + " ms/div", legend, juce::Justification::centredRight);
+    const auto r = plotArea();
+    return r.getBottom() - (juce::jlimit (floorDb, topDb, db) - floorDb) / (topDb - floorDb) * r.getHeight();
 }
 
-void ScopeView::paint (juce::Graphics& g)
+void SpectrumView::advance (float dt)
 {
-    fillPlate (g);
-    screen.draw (g, getWidth(), getHeight(), [this] (juce::Graphics& sg) { paintScreen (sg); });
-
-    const auto s = screenArea();
-    juce::Path opening;
-    opening.addRoundedRectangle (s, 4.0f);
-
-    {
-        juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (opening);
-
-        if (hasFrame && traceAlpha > 0.004f)
-        {
-            const float scale = s.getHeight() / (float) divisionsY / std::exp (logPerDivision);
-            std::array<float, columns> top {}, bottom {};
-
-            // A band from the lowest to the highest value of each column, at least about 1.4 pixels thick
-            auto band = [&] (const Trace& trace)
-            {
-                for (size_t c = 0; c < (size_t) columns; ++c)
-                {
-                    const float y0 = s.getCentreY() - trace.hi[c] * scale, y1 = s.getCentreY() - trace.lo[c] * scale, mid = 0.5f * (y0 + y1);
-                    top[c] = juce::jlimit (s.getY() - 4.0f, s.getBottom() + 4.0f, juce::jmin (y0, mid - 0.7f));
-                    bottom[c] = juce::jlimit (s.getY() - 4.0f, s.getBottom() + 4.0f, juce::jmax (y1, mid + 0.7f));
-                }
-
-                auto xOf = [&] (size_t c) { return s.getX() + (float) c * s.getWidth() / (float) (columns - 1); };
-                juce::Path p;
-                p.startNewSubPath (xOf (0), top[0]);
-
-                for (size_t c = 1; c < (size_t) columns; ++c)
-                    p.lineTo (xOf (c), top[c]);
-
-                for (size_t c = (size_t) columns; c-- > 0;)
-                    p.lineTo (xOf (c), bottom[c]);
-
-                p.closeSubPath();
-                return p;
-            };
-
-            // In ink: the input pale, the output deep, with a little bleed at its edge as on paper
-            g.setColour (inkIn.withAlpha (0.6f * traceAlpha));
-            g.fillPath (band (shownIn));
-
-            const auto outPath = band (shownOut);
-            g.setColour (inkTape.withAlpha (0.12f * traceAlpha));
-            g.strokePath (outPath, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour (inkTape.withAlpha (0.95f * traceAlpha));
-            g.fillPath (outPath);
-        }
-
-        if (traceAlpha < 0.996f)
-            drawOffLabel (g, s, "TAPE OFF", 1.0f - traceAlpha);
-    }
-
-    drawGlass (g, opening, s);
-}
-
-//==============================================================================
-GoniometerView::GoniometerView (SlitageAudioProcessor& p) : proc (p)
-{
-    densityIn.assign ((size_t) (gridSize * gridSize), 0.0f);
-    densityOut.assign ((size_t) (gridSize * gridSize), 0.0f);
-    picture = juce::Image (juce::Image::ARGB, gridSize, gridSize, true);
-    setTooltip ("Goniometer of the codec's input (grey) and output (violet): M upright, S flat.");
-}
-
-juce::Rectangle<float> GoniometerView::dialArea() const
-{
-    // As large as the height allows, a little above the middle so the ring's shadow has room below it
-    const auto b = getLocalBounds().toFloat();
-    const float side = juce::jmax (60.0f, juce::jmin (b.getWidth(), b.getHeight()) - 8.0f);
-    return juce::Rectangle<float> (side, side).withCentre (b.getCentre().translated (0.0f, -2.0f));
-}
-
-juce::Rectangle<float> GoniometerView::screenArea() const
-{
-    return dialArea().reduced (gonioRing);   // the enamel inside the ring
-}
-
-juce::Rectangle<float> GoniometerView::figureArea() const
-{
-    return screenArea().reduced (11.0f);   // room for the graduation around the figure
-}
-
-void GoniometerView::splat (std::vector<float>& density, float x, float y, float weight) noexcept
-{
-    // x and y in units of the figure's radius, y upwards. Bilinear: a point between cells lights each
-    // of them in proportion, so the figure stays smooth.
-    const float gx = (x * 0.5f + 0.5f) * (float) (gridSize - 1);
-    const float gy = (0.5f - y * 0.5f) * (float) (gridSize - 1);
-
-    if (! (gx >= 0.0f && gy >= 0.0f && gx < (float) (gridSize - 1) && gy < (float) (gridSize - 1)))
-        return;
-
-    const int ix = (int) gx, iy = (int) gy;
-    const float fx = gx - (float) ix, fy = gy - (float) iy;
-    auto* cell = density.data() + (size_t) (iy * gridSize + ix);
-    cell[0] += weight * (1.0f - fx) * (1.0f - fy);
-    cell[1] += weight * fx * (1.0f - fy);
-    cell[gridSize] += weight * (1.0f - fx) * fy;
-    cell[gridSize + 1] += weight * fx * fy;
-}
-
-void GoniometerView::advance (float dt)
-{
-    const juce::ScopedNoDenormals noDenormals;   // the afterglow decays towards zero for ever
-    auto& tap = proc.getEngine().codecGonio;
-    const double fs = juce::jmax (8000.0, tap.getSampleRate());
-    const int maxCount = (int) std::ceil (fs * 0.1);   // at most a tenth of a second per frame
-
-    if ((int) inL.size() < maxCount)
-        for (auto* v : { &inL, &inR, &outL, &outR })
-            v->resize ((size_t) maxCount);
-
-    int count = 0;
-    readPosition = tap.read (readPosition, inL.data(), inR.data(), outL.data(), outR.data(), maxCount, count);
-
-    // The afterglow: every point fades with a time constant of a fifth of a second
-    const float fade = std::exp (-dt / 0.2f);
-    float lit = 0.0f;
-
-    for (auto* density : { &densityIn, &densityOut })
-    {
-        for (auto& d : *density)
-        {
-            d *= fade;
-            lit = juce::jmax (lit, d);
-        }
-    }
-
-    // The size: at once when the music gets louder, slowly when it gets quieter
-    float peak = 0.0f;
-
-    for (size_t i = 0; i < (size_t) count; ++i)
-        peak = juce::jmax (peak, inL[i] * inL[i] + inR[i] * inR[i], outL[i] * outL[i] + outR[i] * outR[i]);
-
-    // Below -40 dBFS the figure stops growing, so hiss in a pause stays a small spot in the middle
-    recentPeak = juce::jmax (std::sqrt (peak), recentPeak * std::exp (-dt / 2.0f));
-    const float wanted = 0.9f / juce::jmax (recentPeak, 0.01f);
-    scale = approach (scale, wanted, dt, wanted < scale ? 0.08f : 1.0f);
-
-    // Each sample leaves a point, and another halfway to the one before, so lines stay whole. The light
-    // a point gives does not depend on the sample rate.
-    const float weight = 0.5f * 48000.0f / (float) fs;
-    const float k = scale * 0.70710678f;
-
-    auto trace = [&] (std::vector<float>& density, const std::vector<float>& left, const std::vector<float>& right)
-    {
-        float px = 0.0f, py = 0.0f;
-
-        for (size_t i = 0; i < (size_t) count; ++i)
-        {
-            const float x = (right[i] - left[i]) * k, y = (left[i] + right[i]) * k;
-
-            if (i > 0)
-                splat (density, 0.5f * (x + px), 0.5f * (y + py), weight);
-
-            splat (density, x, y, weight);
-            px = x;
-            py = y;
-        }
-    };
-
-    trace (densityIn, inL, inR);
-    trace (densityOut, outL, outR);
-
-    const float previousAlpha = traceAlpha;
     const bool low = proc.isLowLatency();
+    const bool on = raw (proc, params::codecOn) > 0.5f && ! low;
+    auto& codec = proc.getEngine().codec;
+    bool changed = false;
 
-    if (low != lowLatencyLabel)
+    if (const auto* info = codec.info.read(); info != nullptr && info->active && on)
     {
-        lowLatencyLabel = low;   // the label says why the codec is off
-        needsPaint = true;
-    }
-
-    const bool running = raw (proc, params::codecOn) > 0.5f && ! low;
-    traceAlpha = approach (traceAlpha, running ? 1.0f : 0.0f, dt, 0.08f);
-
-    if (count == 0 && lit < 0.004f && ! needsPaint && std::abs (traceAlpha - previousAlpha) < 1.0e-3f)
-        return;   // nothing glows and nothing came in
-
-    // The picture: the output over the input, each as light that saturates gently
-    {
-        constexpr float half = 1.2f;   // the light at which a cell is half lit
-        const float ir = inkIn.getFloatRed() * 255.0f, ig = inkIn.getFloatGreen() * 255.0f, ib = inkIn.getFloatBlue() * 255.0f;
-        const float orr = inkCodec.getFloatRed() * 255.0f, og = inkCodec.getFloatGreen() * 255.0f, ob = inkCodec.getFloatBlue() * 255.0f;
-        juce::Image::BitmapData bits (picture, juce::Image::BitmapData::writeOnly);
-
-        for (int y = 0; y < gridSize; ++y)
+        // Each band's energy goes to the bars it overlaps, by the share of its width
+        std::array<double, numBars> pin {}, pout {};
+        static const auto edges = []
         {
-            for (int x = 0; x < gridSize; ++x)
-            {
-                const auto i = (size_t) (y * gridSize + x);
-                const float di = densityIn[i], dout = densityOut[i];
-                const float ai = 0.75f * di / (di + 0.6f * half), ao = 0.95f * dout / (dout + half);   // the input a little stronger, so where it reaches beyond the output shows
-                const float a = ao + ai * (1.0f - ao);
+            std::array<float, numBars + 1> e {};
 
-                reinterpret_cast<juce::PixelARGB*> (bits.getPixelPointer (x, y))
-                    ->setARGB ((juce::uint8) (a * 255.0f), (juce::uint8) (orr * ao + ir * ai * (1.0f - ao)),
-                               (juce::uint8) (og * ao + ig * ai * (1.0f - ao)), (juce::uint8) (ob * ao + ib * ai * (1.0f - ao)));
+            for (int i = 0; i <= numBars; ++i)
+                e[(size_t) i] = barEdgeHz (i);
+
+            return e;
+        }();
+
+        for (int b = 0; b < info->numBands; ++b)
+        {
+            const double e0 = info->edgeHz[(size_t) b], e1 = info->edgeHz[(size_t) b + 1];
+
+            if (e1 <= e0 || e1 <= minHz || e0 >= maxHz)
+                continue;
+
+            const double sIn = std::pow (10.0, info->signalDb[(size_t) b] / 10.0);
+            const double sOut = std::pow (10.0, info->decodedDb[(size_t) b] / 10.0);
+
+            for (int i = 0; i < numBars; ++i)
+            {
+                const double overlap = std::min (e1, (double) edges[(size_t) i + 1]) - std::max (e0, (double) edges[(size_t) i]);
+
+                if (overlap > 0.0)
+                {
+                    const double share = overlap / (e1 - e0);
+                    pin[(size_t) i] += sIn * share;
+                    pout[(size_t) i] += sOut * share;
+                }
             }
         }
-    }
 
-    needsPaint = false;
-    repaint();
-}
-
-void GoniometerView::paintScreen (juce::Graphics& g) const
-{
-    const auto ring = dialArea(), e = screenArea(), f = figureArea();
-    const auto c = ring.getCentre();
-    const float outer = ring.getWidth() * 0.5f, re = e.getWidth() * 0.5f;
-
-    // A ring of the same tarnished silver as the plates, turned on a lathe, like the bezel of a watch
-    silver::drawPlate (g, ring, outer, 33u, 0.9f);
-    g.setColour (juce::Colours::white.withAlpha (0.14f));
-
-    for (float r = outer - 2.0f; r > re + 3.0f; r -= 2.5f)
-        g.drawEllipse (juce::Rectangle<float> (r * 2.0f, r * 2.0f).withCentre (c), 0.5f);
-
-    // The directions engraved in the ring: mono up, each channel alone on its diagonal, out of phase flat
-    {
-        const float rl = 0.5f * (outer + re + 2.5f);
-        auto letter = [&] (const char* text, float angle)
+        for (size_t i = 0; i < (size_t) numBars; ++i)
         {
-            const juce::Point<float> p (c.x + rl * std::sin (angle), c.y - rl * std::cos (angle));
-            const auto area = juce::Rectangle<float> (20.0f, 12.0f).withCentre (p);
-            g.setFont (makeFont (9.0f, "Demi Bold"));
-            g.setColour (juce::Colours::white.withAlpha (0.55f));
-            g.drawText (text, area.translated (0.0f, 0.8f), juce::Justification::centred, false);
-            g.setColour (Palette::textDim);
-            g.drawText (text, area, juce::Justification::centred, false);
-        };
-
-        constexpr float quarter = juce::MathConstants<float>::halfPi, eighth = quarter * 0.5f;
-        letter ("M", 0.0f);
-        letter ("L", -eighth);
-        letter ("R", eighth);
-        letter ("S", -quarter);
-        letter ("S", quarter);
-    }
-
-    // Where the ring turns down to the dial, and the enamel
-    juce::Path chamfer, disc;
-    chamfer.addEllipse (e.expanded (2.5f));
-    chamfer.addEllipse (e);
-    chamfer.setUsingNonZeroWinding (false);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6c7178), 0.0f, e.getY() - 2.5f,
-                                             juce::Colour (0xfff2f4f5), 0.0f, e.getBottom() + 2.5f, false));
-    g.fillPath (chamfer);
-    g.setColour (juce::Colour (0xff2c2f33).withAlpha (0.7f));
-    g.drawEllipse (e.expanded (0.5f), 1.0f);
-    disc.addEllipse (e);
-    fillEnamel (g, disc, e);
-
-    // The graduation, as on a watch: every 5 degrees, longer every 45
-    for (int i = 0; i < 72; ++i)
-    {
-        const float a = (float) i * juce::MathConstants<float>::twoPi / 72.0f;
-        const bool major = i % 9 == 0;
-        const juce::Point<float> dir (std::sin (a), -std::cos (a));
-        const float r0 = re - 1.5f, r1 = r0 - (major ? 8.0f : 3.0f);
-        g.setColour (juce::Colours::black.withAlpha (major ? 0.5f : 0.35f));
-        g.drawLine (juce::Line<float> (c + dir * r0, c + dir * r1), major ? 1.0f : 0.6f);
-    }
-
-    // The scale: the full radius and half of it, the M and S axes, and the L and R diagonals dashed
-    const float R = f.getWidth() * 0.5f, d = R * 0.70710678f;
-    g.setColour (juce::Colours::black.withAlpha (0.1f));
-    g.drawEllipse (f, 0.6f);
-    g.setColour (juce::Colours::black.withAlpha (0.07f));
-    g.drawEllipse (f.reduced (R * 0.5f), 0.6f);
-    g.setColour (juce::Colours::black.withAlpha (0.16f));
-    g.drawLine (c.x, f.getY(), c.x, f.getBottom(), 0.7f);
-    g.drawLine (f.getX(), c.y, f.getRight(), c.y, 0.7f);
-
-    // Each diagonal dashed on its own: a dash running over the end of one line would join it to the next
-    g.setColour (juce::Colours::black.withAlpha (0.12f));
-
-    for (const float sx : { -1.0f, 1.0f })
-    {
-        juce::Path diagonal, dashed;
-        diagonal.startNewSubPath (c.x - sx * d, c.y - d);
-        diagonal.lineTo (c.x + sx * d, c.y + d);
-        const float dashes[] = { 3.0f, 3.0f };
-        juce::PathStrokeType (0.7f).createDashedStroke (dashed, diagonal, dashes, 2);
-        g.fillPath (dashed);
-    }
-
-    // The keys to the traces, engraved in the silver beside the instrument, one above the other
-    const auto b = getLocalBounds().toFloat();
-    const float textWidth = juce::GlyphArrangement::getStringWidth (makeFont (10.0f, "Demi Bold").withExtraKerningFactor (0.12f), "OUT") + 2.0f;
-    engraveKey (g, "IN", inkIn, { b.getX() + 4.0f, b.getBottom() - 25.0f }, textWidth);
-    engraveKey (g, "OUT", inkCodec, { b.getX() + 4.0f, b.getBottom() - 9.0f }, textWidth);
-}
-
-void GoniometerView::paint (juce::Graphics& g)
-{
-    fillPlate (g);
-    screen.draw (g, getWidth(), getHeight(), [this] (juce::Graphics& sg) { paintScreen (sg); });
-
-    const auto e = screenArea();
-    {
-        juce::Path disc;
-        disc.addEllipse (e);
-        juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (disc);
-
-        if (traceAlpha > 0.004f)
-        {
-            g.setOpacity (traceAlpha);
-            g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            g.drawImage (picture, figureArea());
-            g.setOpacity (1.0f);
+            targetIn[i] = (float) juce::jlimit (-150.0, 0.0, 10.0 * std::log10 (pin[i] + 1.0e-30));
+            targetOut[i] = (float) juce::jlimit (-150.0, 0.0, 10.0 * std::log10 (pout[i] + 1.0e-30));
         }
 
-        if (traceAlpha < 0.996f)
-            drawOffLabel (g, e, lowLatencyLabel ? "LOW LATENCY" : "CODEC OFF", 1.0f - traceAlpha);
+        sinceFrame = 0.0f;
+    }
+    else
+    {
+        sinceFrame += dt;
     }
 
-    drawRoundGlass (g, e);
+    if (! on || sinceFrame > 0.3f)
+    {
+        targetIn.fill (floorDb - 6.0f);
+        targetOut.fill (floorDb - 6.0f);
+    }
+
+    // The bars rise in about 60 ms and fall in about 300 ms
+    for (size_t i = 0; i < (size_t) numBars; ++i)
+    {
+        for (auto [shown, target] : { std::pair<float*, float> { &shownIn[i], targetIn[i] }, std::pair<float*, float> { &shownOut[i], targetOut[i] } })
+        {
+            const float t = juce::jmax (floorDb - 6.0f, target);
+            const float next = approach (*shown, t, dt, t > *shown ? 0.02f : 0.1f);
+            changed = changed || std::abs (next - *shown) > 0.02f;
+            *shown = next;
+        }
+    }
+
+    // What is written above the bars, and the lowpass
+    const int channels = proc.getNumProcessedChannels();
+    const float kbps = raw (proc, params::bitrate);
+    const bool autoBw = raw (proc, params::autoBandwidth) > 0.5f;
+    const double rate = proc.getCurrentSampleRate() > 0.0 ? proc.getCurrentSampleRate() : 48000.0;
+    const float bw = (float) juce::jmin (0.5 * rate, autoBw ? dsp::autoBandwidthHz (kbps, channels) : (double) raw (proc, params::bandwidth));
+    const auto blocks = params::blockChoices();
+    const int block = choiceOf (proc, params::block, blocks.size());
+    const auto dot = utf8 (" \xc2\xb7 ");
+    auto detail = juce::String (channels == 1 ? "mono" : (raw (proc, params::jointStereo) > 0.5f ? "joint stereo" : "stereo"))
+                  + dot + blocks[block].upToFirstOccurrenceOf (" ms", false, false) + " ms blocks";
+
+    if (raw (proc, params::removed) > 0.5f)
+        detail << dot << "hearing what is removed";
+
+    const auto rateNow = params::formatKbps (kbps);
+    const auto stateNow = on ? juce::String() : juce::String (low ? "Off in low latency" : "Codec off");
+    const float loss = raw (proc, params::packetLoss);
+    const int bars = loss <= 0.0f ? 5 : (loss <= 5.0f ? 4 : (loss <= 15.0f ? 3 : (loss <= 30.0f ? 2 : (loss <= 60.0f ? 1 : 0))));
+
+    if (rateNow != rateText || detail != detailText || stateNow != stateText || bars != qualityBars || ! juce::exactlyEqual (loss, lossPercent)
+        || on != running)
+    {
+        rateText = rateNow;
+        detailText = detail;
+        stateText = stateNow;
+        qualityBars = bars;
+        lossPercent = loss;
+        running = on;
+        changed = true;
+    }
+
+    bandwidthHz = bw;
+    const float x = hzToX (bw);
+    const float before = bandwidthX;
+    bandwidthX = bandwidthX < 0.0f ? x : approach (bandwidthX, x, dt, 0.08f);
+    changed = changed || std::abs (bandwidthX - before) > 0.02f;
+
+    if (changed)
+        repaint();
+}
+
+void SpectrumView::paintGrid (juce::Graphics& g) const
+{
+    const auto r = plotArea();
+    g.setColour (juce::Colour (30, 110, 170).withAlpha (0.13f));
+
+    for (const float db : { -60.0f, -48.0f, -36.0f, -24.0f, -12.0f })
+        g.fillRect (r.getX(), dbToY (db) - 0.5f, r.getWidth(), 1.0f);
+
+    g.setFont (makeFont (10.5f, true));
+
+    for (const auto [hz, text] : { std::pair { 100.0f, "100" }, std::pair { 1000.0f, "1k" }, std::pair { 10000.0f, "10k" } })
+    {
+        const float x = hzToX (hz);
+        g.setColour (juce::Colour (30, 110, 170).withAlpha (0.13f));
+        g.fillRect (x - 0.5f, r.getY() - 6.0f, 1.0f, r.getHeight() + 6.0f);
+        g.setColour (juce::Colour (0xff5f8fb3));
+        g.drawText (text, juce::Rectangle<float> (x - 20.0f, r.getBottom() + 4.0f, 40.0f, 13.0f), juce::Justification::centred, false);
+    }
+}
+
+void SpectrumView::paint (juce::Graphics& g)
+{
+    const auto r = plotArea();
+    grid.draw (g, getWidth(), getHeight(), [this] (juce::Graphics& lg) { paintGrid (lg); });
+
+    // Above the lowpass nothing is sent: hatched, with a dashed line at the frequency
+    const float xb = juce::jlimit (r.getX(), r.getRight(), bandwidthX);
+
+    if (xb < r.getRight() - 0.5f)
+    {
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (juce::Rectangle<float> (xb, r.getY() - 6.0f, r.getRight() - xb, r.getHeight() + 6.0f).toNearestIntEdges());
+        g.setColour (juce::Colour (15, 90, 150).withAlpha (0.14f));
+        const float h = r.getHeight() + 6.0f;
+
+        for (float x0 = xb - h; x0 < r.getRight(); x0 += 9.9f)
+            g.drawLine (x0, r.getBottom(), x0 + h, r.getBottom() - h, 2.4f);
+    }
+
+    const float dashes[] = { 3.0f, 3.0f };
+    g.setColour (Accents::codec.deep.withAlpha (running ? 1.0f : 0.4f));
+    g.drawDashedLine ({ xb, r.getY() - 6.0f, xb, r.getBottom() }, dashes, 2, 1.2f);
+    g.setFont (makeFont (11.0f, "Bold"));
+    const auto bwText = params::formatHz (bandwidthHz);
+
+    if (xb > r.getX() + 70.0f)
+        g.drawText (bwText, juce::Rectangle<float> (xb - 85.0f, r.getY() - 4.0f, 80.0f, 14.0f), juce::Justification::centredRight, false);
+    else
+        g.drawText (bwText, juce::Rectangle<float> (xb + 5.0f, r.getY() - 4.0f, 80.0f, 14.0f), juce::Justification::centredLeft, false);
+
+    // The bars: outlined, what comes in; blue, what the decoder gets back
+    const float step = r.getWidth() / (float) numBars;
+    const float base = r.getBottom();
+    const juce::ColourGradient reflection (juce::Colour (0xff27adf0).withAlpha (0.3f), 0.0f, base + 2.0f,
+                                           juce::Colour (0xff27adf0).withAlpha (0.0f), 0.0f, base + 28.0f, false);
+
+    for (int i = 0; i < numBars; ++i)
+    {
+        const float x0 = r.getX() + (float) i * step + 1.2f, w = step - 2.4f;
+        const float yin = dbToY (shownIn[(size_t) i]), yout = dbToY (shownOut[(size_t) i]);
+
+        if (yin < base - 0.5f)
+        {
+            const juce::Rectangle<float> bar (x0, yin, w, base - yin);
+            g.setColour (juce::Colours::white.withAlpha (0.55f));
+            g.fillRoundedRectangle (bar, 1.6f);
+            g.setColour (juce::Colour (15, 95, 155).withAlpha (0.32f));
+            g.drawRoundedRectangle (bar.reduced (0.4f), 1.6f, 0.8f);
+        }
+
+        if (yout < base - 0.5f)
+        {
+            const juce::Rectangle<float> bar (x0, yout, w, base - yout);
+            juce::ColourGradient blue (juce::Colour (0xff7fe0ff), 0.0f, bar.getY(), juce::Colour (0xff0a7fcf), 0.0f, bar.getBottom(), false);
+            blue.addColour (0.5, juce::Colour (0xff27adf0));
+            g.setGradientFill (blue);
+            g.fillRoundedRectangle (bar, 1.6f);
+            g.setColour (juce::Colours::white.withAlpha (0.38f));
+            g.fillRoundedRectangle (juce::Rectangle<float> (x0 + 1.0f, yout + 1.0f, w * 0.38f, juce::jmax (0.0f, base - yout - 2.0f)), 1.0f);
+
+            g.setGradientFill (reflection);
+            g.fillRect (juce::Rectangle<float> (x0, base + 2.0f, w, juce::jmin (26.0f, base - yout)));
+        }
+    }
+
+    g.setColour (juce::Colours::white.withAlpha (0.95f));
+    g.fillRect (r.getX(), base, r.getWidth(), 1.0f);
+
+    // The bit rate and how it is coded (faded while the codec is not in the chain)
+    if (! running)
+        g.beginTransparencyLayer (0.45f);
+
+    g.setColour (Palette::ink);
+    g.setFont (makeFont (19.0f, "Bold"));
+    g.drawSingleLineText (rateText, 18, 30);
+    const float rateWidth = juce::GlyphArrangement::getStringWidth (makeFont (19.0f, "Bold"), rateText);
+    g.setColour (juce::Colour (0xff4d7ea4));
+    g.setFont (makeFont (12.0f, "Medium"));
+    g.drawSingleLineText (detailText, juce::roundToInt (18.0f + rateWidth + 10.0f), 30);
+
+    // Packet loss: the share that was set, in five bars
+    {
+        const float qx = (float) getWidth() - 116.0f, qy = 14.0f;
+
+        for (int i = 0; i < 5; ++i)
+        {
+            const float h = 5.0f + (float) i * 3.2f;
+            g.setColour (i < qualityBars ? Palette::good : juce::Colour (0, 85, 150).withAlpha (0.15f));
+            g.fillRoundedRectangle (qx + (float) i * 6.0f, qy + 16.0f - h, 4.0f, h, 1.2f);
+        }
+
+        g.setFont (makeFont (11.5f, true));
+        g.setColour (lossPercent <= 0.0f ? Palette::goodText : (lossPercent <= 15.0f ? Palette::amber.darker (0.25f) : Palette::warn));
+        const auto text = lossPercent <= 0.0f ? juce::String ("No packet loss")
+                                              : juce::String (lossPercent, lossPercent < 10.0f ? 1 : 0) + " % packet loss";
+        g.drawSingleLineText (text, juce::roundToInt (qx + 34.0f), juce::roundToInt (qy + 14.0f));
+    }
+
+    if (! running)
+        g.endTransparencyLayer();
+
+    if (stateText.isNotEmpty())
+    {
+        g.setColour (Palette::ink3);
+        g.setFont (makeFont (14.0f, true));
+        g.drawText (stateText, r, juce::Justification::centred, false);
+    }
+
+    drawWellShine (g, getLocalBounds().toFloat());
+}
+
+juce::String SpectrumView::getTooltip()
+{
+    return utf8 ("Outlined bars: the signal as it comes in. Blue bars: what the decoder gets back; where a band has none, the "
+                 "codec left it out. Hatched: above the codec's lowpass, nothing is sent.");
 }
 
 //==============================================================================
@@ -1093,123 +831,140 @@ ChainView::ChainView (SlitageAudioProcessor& p)
                   nullptr)
 {
     attachment.sendInitialUpdate();
-    setTooltip ("Order of the sections. Click a box to choose its section; the two swap places.");
+    setTooltip ("The order of the sections. A click on a section or on Swap order swaps them.");
 }
 
-std::array<juce::Rectangle<float>, 3> ChainView::slotAreas() const
+float ChainView::pillWidth (dsp::Section s) const
 {
-    auto r = getLocalBounds().toFloat().reduced (2.0f, 0.0f);
-    r.removeFromLeft (24.0f);    // IN
-    r.removeFromRight (32.0f);   // OUT
-    const float arrowWidth = juce::jlimit (16.0f, 24.0f, r.getWidth() * 0.065f);
-    const float w = (r.getWidth() - 4.0f * arrowWidth) / 3.0f;
-    std::array<juce::Rectangle<float>, 3> slots;
-    r.removeFromLeft (arrowWidth);
+    const auto font = makeFont (14.0f, "Bold");
+    const float text = juce::GlyphArrangement::getStringWidth (font, s == dsp::Section::cassette ? "Cassette" : "Codec");
+    return std::ceil (14.0f + 22.0f + 7.0f + text + 14.0f);
+}
 
-    for (auto& s : slots)
+std::array<float, 2> ChainView::targetX() const
+{
+    // In, an arrow, the first section, an arrow, the second
+    const auto& order = dsp::chainOrders[(size_t) chain];
+    std::array<float, 2> xs {};
+    float left = 60.0f;
+
+    for (const auto section : order)
     {
-        s = r.removeFromLeft (w).withSizeKeepingCentre (w, juce::jmin (34.0f, r.getHeight()));
-        r.removeFromLeft (arrowWidth);
+        xs[(size_t) section] = left;
+        left += pillWidth (section) + 32.0f;
     }
 
-    return slots;
+    return xs;
 }
 
-int ChainView::slotAt (juce::Point<float> p) const
+juce::Rectangle<float> ChainView::swapButtonArea() const noexcept
 {
-    const auto slots = slotAreas();
-
-    for (int i = 0; i < 3; ++i)
-        if (slots[(size_t) i].expanded (4.0f, 8.0f).contains (p))
-            return i;
-
-    return -1;
+    return { 142.0f, 56.0f, 112.0f, 24.0f };
 }
 
-void ChainView::advance (float)
+void ChainView::advance (float dt)
 {
-    const std::array<bool, 3> now { { raw (proc, params::tubeOn) > 0.5f, raw (proc, params::tapeOn) > 0.5f,
-                                      raw (proc, params::codecOn) > 0.5f && ! proc.isLowLatency() } };
+    const std::array<bool, 2> now { { raw (proc, params::tapeOn) > 0.5f, raw (proc, params::codecOn) > 0.5f && ! proc.isLowLatency() } };
+    bool changed = now != on;
+    on = now;
 
-    if (now != on)
+    // The pills glide to their places
+    const auto target = targetX();
+
+    for (size_t s = 0; s < 2; ++s)
     {
-        on = now;
+        const float before = x[s];
+        x[s] = x[s] < 0.0f ? target[s] : approach (x[s], target[s], dt, 0.09f);
+
+        if (std::abs (x[s] - target[s]) < 0.05f)
+            x[s] = target[s];
+
+        changed = changed || std::abs (x[s] - before) > 0.01f;
+    }
+
+    if (changed)
         repaint();
-    }
 }
 
 void ChainView::paint (juce::Graphics& g)
 {
-    const auto r = getLocalBounds().toFloat().reduced (2.0f, 0.0f);
-    const auto slots = slotAreas();
-    const float cy = slots[0].getCentreY();
-    const auto& order = dsp::chainOrders[(size_t) chain];
+    constexpr float pillY = 12.0f, pillH = 34.0f, cy = pillY + pillH * 0.5f;
+    const float total = pillWidth (dsp::Section::cassette) + pillWidth (dsp::Section::codec) + 32.0f;
+    const float outX = 60.0f + total + 32.0f;
 
-    g.setFont (makeFont (11.0f, "Demi Bold").withExtraKerningFactor (0.08f));
-    g.setColour (Palette::textDim);
-    g.drawText ("IN", juce::Rectangle<float> (r.getX(), cy - 8.0f, 24.0f, 16.0f), juce::Justification::centredLeft, false);
-    g.drawText ("OUT", juce::Rectangle<float> (r.getRight() - 32.0f, cy - 8.0f, 32.0f, 16.0f), juce::Justification::centredRight, false);
+    g.setFont (makeFont (12.0f, "Bold"));
+    g.setColour (Palette::ink3);
+    g.drawText ("In", juce::Rectangle<float> (12.0f, cy - 8.0f, 24.0f, 16.0f), juce::Justification::centredLeft, false);
+    g.drawText ("Out", juce::Rectangle<float> (outX + 2.0f, cy - 8.0f, 30.0f, 16.0f), juce::Justification::centredLeft, false);
 
     auto arrow = [&] (float x0, float x1)
     {
-        g.setColour (Palette::textFaint);
-        g.drawLine (x0 + 4.0f, cy, x1 - 6.0f, cy, 1.4f);
+        g.setColour (juce::Colour (0, 85, 150).withAlpha (0.35f));
+        g.fillRect (x0, cy - 1.0f, x1 - x0 - 6.0f, 2.0f);
         juce::Path head;
-        head.addTriangle (x1 - 3.0f, cy, x1 - 8.0f, cy - 3.5f, x1 - 8.0f, cy + 3.5f);
+        head.addTriangle (x1, cy, x1 - 7.0f, cy - 5.0f, x1 - 7.0f, cy + 5.0f);
+        g.setColour (juce::Colour (0, 85, 150).withAlpha (0.45f));
         g.fillPath (head);
     };
 
-    arrow (r.getX() + 18.0f, slots[0].getX());
-    arrow (slots[0].getRight(), slots[1].getX());
-    arrow (slots[1].getRight(), slots[2].getX());
-    arrow (slots[2].getRight(), r.getRight() - 30.0f);
+    // The arrows stay where they are; the pills move between them
+    arrow (32.0f, 54.0f);
+    const auto& order = dsp::chainOrders[(size_t) chain];
+    arrow (60.0f + pillWidth (order[0]) + 6.0f, 60.0f + pillWidth (order[0]) + 26.0f);
+    arrow (60.0f + total + 6.0f, outX - 2.0f);
 
-    for (size_t i = 0; i < slots.size(); ++i)
+    for (int s = 0; s < 2; ++s)
     {
-        const auto section = order[i];
-        const auto b = slots[i];
-        const float corner = b.getHeight() * 0.5f;
-        const bool hot = (int) i == hovered || (int) i == menuSlot;
-        const bool sectionOn = on[(size_t) section];
+        const auto section = (dsp::Section) s;
+        const auto& accent = section == dsp::Section::cassette ? Accents::cassette : Accents::codec;
+        const juce::Rectangle<float> pill (x[(size_t) s], pillY, pillWidth (section), pillH);
+        const bool sectionOn = on[(size_t) s];
+        juce::Path shape;
+        shape.addRoundedRectangle (pill, pillH * 0.5f);
 
         if (sectionOn)
-        {
-            const auto c = sectionColour (section);
-            g.setGradientFill (metalGradient (hot ? c.brighter (0.1f) : c, b));
-            g.fillRoundedRectangle (b, corner);
-            drawSheen (g, b, corner, 0.3f);
-            g.setColour (c.darker (0.6f).withAlpha (0.55f));
-            g.drawRoundedRectangle (b.reduced (0.5f), corner, 1.0f);
-            g.setColour (juce::Colours::white);
-        }
+            juce::DropShadow (accent.shadow, 6, { 0, 2 }).drawForPath (g, shape);
+
+        drawGel (g, pill, sectionOn ? accent.band : Gels::off, pillH * 0.5f, false, 0.0f, hovered == s, false);
+        g.setColour (accent.deep.darker (0.2f).withAlpha (sectionOn ? 0.25f : 0.1f));
+        g.drawRoundedRectangle (pill.expanded (0.5f), pillH * 0.5f + 0.5f, 1.0f);
+
+        const auto icon = juce::Rectangle<float> (pill.getX() + 14.0f, cy - 7.5f, 22.0f, 15.0f);
+
+        if (section == dsp::Section::cassette)
+            drawCassetteIcon (g, icon, juce::Colours::white);
         else
-        {
-            drawRaisedButton (g, b, corner, hot, false);
-            g.setColour (Palette::textFaint);
-        }
+            drawCodecIcon (g, icon, juce::Colours::white);
 
-        // The name, and a small chevron: a click opens the choice
-        auto t = b.reduced (10.0f, 0.0f);
-        const auto chevron = t.removeFromRight (8.0f);
-        g.setFont (makeFont (11.5f, "Demi Bold").withExtraKerningFactor (0.1f));
-        g.drawFittedText (sectionName (section), t.toNearestInt(), juce::Justification::centred, 1, 0.8f);
-
-        juce::Path v;
-        v.startNewSubPath (chevron.getX(), cy - 2.0f);
-        v.lineTo (chevron.getCentreX(), cy + 2.0f);
-        v.lineTo (chevron.getRight(), cy - 2.0f);
-        g.strokePath (v, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setFont (makeFont (14.0f, "Bold"));
+        drawTextOnGel (g, section == dsp::Section::cassette ? "Cassette" : "Codec", pill.withTrimmedLeft (43.0f), juce::Justification::centredLeft,
+                       sectionOn ? accent.textShadow : juce::Colour (0x40000000));
     }
+
+    // Swap order
+    const auto b = swapButtonArea();
+    drawGel (g, b, Gels::segment, b.getHeight() * 0.5f, true, 0.16f, hovered == 2, false);
+    drawSwapIcon (g, juce::Rectangle<float> (b.getX() + 12.0f, b.getCentreY() - 6.0f, 16.0f, 12.0f), Palette::ink2);
+    g.setFont (makeFont (12.0f, true));
+    g.setColour (hovered == 2 ? Palette::ink : Palette::ink2);
+    g.drawText ("Swap order", b.withTrimmedLeft (34.0f), juce::Justification::centredLeft, false);
 }
 
 void ChainView::mouseMove (const juce::MouseEvent& e)
 {
-    const int slot = slotAt (e.position);
+    int now = -1;
 
-    if (slot != hovered)
+    if (swapButtonArea().contains (e.position))
+        now = 2;
+    else
+        for (int s = 0; s < 2; ++s)
+            if (juce::Rectangle<float> (x[(size_t) s], 12.0f, pillWidth ((dsp::Section) s), 34.0f).contains (e.position))
+                now = s;
+
+    if (now != hovered)
     {
-        hovered = slot;
-        setMouseCursor (slot >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        hovered = now;
+        setMouseCursor (now >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
     }
 }
@@ -1225,55 +980,15 @@ void ChainView::mouseExit (const juce::MouseEvent&)
 
 void ChainView::mouseDown (const juce::MouseEvent& e)
 {
-    const int slot = slotAt (e.position);
+    mouseMove (e);
 
-    if (slot < 0)
-        return;
-
-    const auto& order = dsp::chainOrders[(size_t) chain];
-    const char* positions[] = { "First in the chain", "Second in the chain", "Third in the chain" };
-    const char* names[] = { "Tube", "Tape", "Codec" };
-
-    juce::PopupMenu menu;
-    menu.setLookAndFeel (&getLookAndFeel());
-    menu.addSectionHeader (positions[slot]);
-
-    for (int s = 0; s < 3; ++s)
-        menu.addColouredItem (s + 1, names[s], sectionColour ((dsp::Section) s), true, (int) order[(size_t) slot] == s);
-
-    menuSlot = slot;
-    repaint();
-
-    const auto area = localAreaToGlobal (slotAreas()[(size_t) slot].toNearestInt());
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (area).withMinimumWidth (area.getWidth()),
-                        [safe = juce::Component::SafePointer<ChainView> (this), slot] (int result)
-                        {
-                            if (safe == nullptr)
-                                return;
-
-                            safe->menuSlot = -1;
-                            safe->repaint();
-
-                            if (result > 0)
-                                safe->choose (slot, (dsp::Section) (result - 1));
-                        });
+    if (hovered >= 0)
+        swap();
 }
 
-int ChainView::orderWith (int chainIndex, int slot, dsp::Section section) noexcept
+void ChainView::swap()
 {
-    // The chosen section moves into the box, and the one that was there takes its place
-    auto order = dsp::chainOrders[(size_t) juce::jlimit (0, dsp::numChainOrders - 1, chainIndex)];
-    const auto from = (size_t) (std::find (order.begin(), order.end(), section) - order.begin());
-    std::swap (order[(size_t) juce::jlimit (0, 2, slot)], order[from]);
-    return dsp::chainIndexOf (order);
-}
-
-void ChainView::choose (int slot, dsp::Section section)
-{
-    const int index = orderWith (chain, slot, section);
-
-    if (index >= 0 && index != chain)
-        attachment.setValueAsCompleteGesture ((float) index);
+    attachment.setValueAsCompleteGesture ((float) swapped (chain));
 }
 
 //==============================================================================
@@ -1331,7 +1046,7 @@ void LevelMeters::advance (float dt)
             m.clipTime = juce::jmax (0.0f, m.clipTime - dt);
 
         if (updateText)
-            m.text = m.maxDb <= -89.5f ? juce::String ("-inf") : juce::String (m.maxDb, 1);
+            m.text = m.maxDb <= -89.5f ? juce::String ("-inf") : juce::String (m.maxDb, 1).replace ("-", utf8 ("\xe2\x88\x92"));
     }
 
     repaint();
@@ -1341,55 +1056,61 @@ void LevelMeters::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
     const float rowH = r.getHeight() / 2.0f;
-    const char* names[] = { "IN", "OUT" };
+    const char* names[] = { "In", "Out" };
 
     for (size_t i = 0; i < meters.size(); ++i)
     {
         const auto& m = meters[i];
         auto row = r.removeFromTop (rowH);
-        const auto label = row.removeFromLeft (34.0f);
-        const auto value = row.removeFromRight (44.0f);
-        row.removeFromRight (8.0f);
-        const auto bar = row.withSizeKeepingCentre (row.getWidth(), 10.0f);
-        auto x = [&] (float db) { return bar.getX() + (juce::jlimit (-60.0f, 6.0f, db) + 60.0f) / 66.0f * bar.getWidth(); };
+        const auto label = row.removeFromLeft (30.0f);
+        const auto value = row.removeFromRight (42.0f);
+        row.removeFromRight (4.0f);
+        const auto track = row.withSizeKeepingCentre (row.getWidth(), 12.0f);
+        auto x = [&] (float db) { return track.getX() + (juce::jlimit (-60.0f, 6.0f, db) + 60.0f) / 66.0f * track.getWidth(); };
 
-        g.setColour (Palette::textDim);
-        g.setFont (makeFont (11.0f, "Demi Bold").withExtraKerningFactor (0.08f));
+        g.setColour (Palette::ink3);
+        g.setFont (makeFont (11.5f, "Bold"));
         g.drawText (names[i], label, juce::Justification::centredLeft, false);
 
-        // A groove in the plate
-        g.setColour (juce::Colours::white.withAlpha (0.6f));
-        g.drawRoundedRectangle (bar.translated (0.0f, 0.8f).reduced (0.5f), 5.0f, 1.0f);
-        g.setColour (Palette::grid);
-        g.fillRoundedRectangle (bar, 5.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.12f));
-        g.drawRoundedRectangle (bar.reduced (0.5f), 5.0f, 1.0f);
+        juce::Path shape;
+        shape.addRoundedRectangle (track, 6.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffe9f4fb), 0.0f, track.getY(), juce::Colours::white, 0.0f, track.getBottom(), false));
+        g.fillPath (shape);
 
-        const float fill = x (m.rmsDb) - bar.getX();
-
-        if (fill > 0.5f)
         {
-            const auto lit = bar.withWidth (juce::jmax (fill, 5.0f));
+            juce::Graphics::ScopedSaveState state (g);
+            g.reduceClipRegion (shape);
+            const float fill = x (m.rmsDb) - track.getX();
 
-            if (i == 0)
-                g.setColour (Palette::textDim.withAlpha (0.6f));
-            else
-                g.setGradientFill (metalGradient (Palette::global, lit));
+            if (fill > 0.5f)
+            {
+                juce::ColourGradient grad (juce::Colour (0xff46c9f2), track.getX(), 0.0f, juce::Colour (0xfff0482b), track.getRight(), 0.0f, false);
+                grad.addColour (0.62, juce::Colour (0xff43d08f));
+                grad.addColour (0.82, juce::Colour (0xffa6d93a));
+                grad.addColour (0.9, juce::Colour (0xffffc03c));
+                const auto lit = track.withWidth (juce::jmax (fill, 6.0f));
+                g.setGradientFill (grad);
+                g.fillRoundedRectangle (lit, 6.0f);
+                g.setColour (juce::Colours::white.withAlpha (0.55f));
+                g.fillRoundedRectangle (lit.withTrimmedTop (1.0f).withHeight (track.getHeight() * 0.45f).reduced (1.0f, 0.0f), 3.0f);
+            }
 
-            g.fillRoundedRectangle (lit, 5.0f);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0, 60, 110).withAlpha (0.3f), 0.0f, track.getY(),
+                                                     juce::Colour (0, 60, 110).withAlpha (0.0f), 0.0f, track.getY() + 3.5f, false));
+            g.fillRect (track.withHeight (4.0f));
+
+            if (m.holdDb > -59.0f)
+            {
+                g.setColour (m.holdDb > -0.05f ? Palette::warn : Palette::ink.withAlpha (0.55f));
+                g.fillRect (x (m.holdDb) - 1.0f, track.getY() + 1.0f, 2.0f, track.getHeight() - 2.0f);
+            }
         }
 
-        g.setColour (Palette::outline.darker (0.3f));
-        g.drawVerticalLine (juce::roundToInt (x (0.0f)), bar.getY() - 2.0f, bar.getBottom() + 2.0f);
+        g.setColour (juce::Colour (0, 80, 140).withAlpha (0.22f));
+        g.strokePath (shape, juce::PathStrokeType (1.0f));
 
-        if (m.holdDb > -59.0f)
-        {
-            g.setColour (m.holdDb > -0.05f ? Palette::warn : Palette::text.withAlpha (0.75f));
-            g.fillRect (x (m.holdDb) - 1.0f, bar.getY() - 1.0f, 2.0f, bar.getHeight() + 2.0f);
-        }
-
-        g.setColour (m.clipTime > 0.0f ? Palette::warn : Palette::textDim);
-        g.setFont (makeFont (11.5f, "Medium"));
+        g.setColour (m.clipTime > 0.0f ? Palette::warn : Palette::ink2);
+        g.setFont (makeFont (11.5f, true));
         g.drawText (m.text, value, juce::Justification::centredRight, false);
     }
 }

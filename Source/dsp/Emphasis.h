@@ -8,7 +8,7 @@
 
 namespace slitage::dsp
 {
-/** Which frequencies drive the tube and the tape harder: a low and a high shelf. */
+/** Which frequencies drive the tape harder: a low and a high shelf. */
 struct EmphasisSettings
 {
     double lowDb = 0.0, lowHz = 120.0;      // low shelf, -12 ... +12 dB at 30 ... 500 Hz

@@ -1,11 +1,13 @@
-SLITAGE 1.0 – rör, band och ljudkodek
-======================================
+SLITAGE 2.0 – kassett och ljudkodek
+===================================
 
-Slitage är ett texturplugin som kombinerar tre sätt som ljud slits på:
-ett rör (en triod eller ett push-pull-slutsteg), en bandspelare (kassett
-eller rullband) och en perceptuell ljudkodek (som MP3 och AAC). Röret har en VU-mätare, bandet ett
-oskilloskop och kodeken en goniometer. Läget LOW LATENCY tar ner
-fördröjningen till 4 ms (vid 48 kHz) för inspelning och medhörning.
+Slitage är ett texturplugin som får ljud att låta inspelat på kassett,
+komprimerat till en ljudfil (som MP3 och AAC) eller skickat över en
+dålig förbindelse. Kassetten har tre bandtyper och tre däck, ett slitet
+band, ett snett tonhuvud och kopior i upp till fem generationer. Kodeken
+har paketförlust och jitter som i ett samtal över nätet. Kassetten visar
+inspelningsnivån och kodeken sitt spektrum. Läget LOW LATENCY tar ner
+fördröjningen till 2,8 ms (vid 48 kHz) för inspelning och medhörning.
 Fungerar i Logic, GarageBand, Reaper, Ableton Live, Cubase, Studio One
 och andra program som läser AU eller VST3 (macOS 12+, Apple Silicon och
 Intel).
@@ -14,10 +16,14 @@ INSTALLERA
 1. Högerklicka på "Installera Slitage.command" och välj Öppna.
 2. Starta om ditt musikprogram. Slitage finns under "Lindra Audio".
 
+Har du Slitage 1.0 ersätter installationen den. Sessioner och egna
+förinställningar från 1.0 öppnas i 2.0: röret och bandhastigheten finns
+inte längre och hoppas över, resten behåller sina värden.
+
 Manualen (på svenska) ligger i Slitage-manual.html. Den kan också öppnas
 inifrån pluginet: menyn ⋯ uppe till höger → User manual (svenska).
 
 Pro Tools: AAX-versionen måste signeras via Avid/PACE innan Pro Tools
-kan ladda den. Se manualen.
+kan ladda den, och därför följer den inte med i paketet. Se manualen.
 
 Slitage är byggt med JUCE och licensierat under GNU AGPLv3.
