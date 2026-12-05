@@ -1,0 +1,10 @@
+# Byggfiler (skapas av cmake och scripts/make-release.sh)
+build/
+Release/
+
+# Mätresultat och lyssningsexempel som testerna skriver
+test-output/
+Ljudexempel/
+
+# macOS
+.DS_Store

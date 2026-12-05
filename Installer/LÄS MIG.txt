@@ -1,0 +1,23 @@
+SLITAGE 1.0 – rör, band och ljudkodek
+======================================
+
+Slitage är ett texturplugin som kombinerar tre sätt som ljud slits på:
+ett rör (en triod eller ett push-pull-slutsteg), en bandspelare (kassett
+eller rullband) och en perceptuell ljudkodek (som MP3 och AAC). Röret har en VU-mätare, bandet ett
+oskilloskop och kodeken en goniometer. Läget LOW LATENCY tar ner
+fördröjningen till 4 ms (vid 48 kHz) för inspelning och medhörning.
+Fungerar i Logic, GarageBand, Reaper, Ableton Live, Cubase, Studio One
+och andra program som läser AU eller VST3 (macOS 12+, Apple Silicon och
+Intel).
+
+INSTALLERA
+1. Högerklicka på "Installera Slitage.command" och välj Öppna.
+2. Starta om ditt musikprogram. Slitage finns under "Lindra Audio".
+
+Manualen (på svenska) ligger i Slitage-manual.html. Den kan också öppnas
+inifrån pluginet: menyn ⋯ uppe till höger → User manual (svenska).
+
+Pro Tools: AAX-versionen måste signeras via Avid/PACE innan Pro Tools
+kan ladda den. Se manualen.
+
+Slitage är byggt med JUCE och licensierat under GNU AGPLv3.

@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slitage – referensmanual</title>
+<style>
+  :root {
+    --text: #28261f; --dim: #625d55; --faint: #a39d93; --bg: #e6e4df; --panel: #f6f5f2;
+    --line: #cfccc5; --soft: #efede9;
+    --tube: #a27a3b; --tape: #4a6d84; --codec: #725889; --global: #8f5643;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.62 "Avenir Next", -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 32px 28px 96px; }
+  a { color: #55406a; }
+  h1 { font-size: 36px; line-height: 1.15; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 26px; margin: 64px 0 14px; padding-left: 14px; border-left: 6px solid var(--global); line-height: 1.25; }
+  h2.tube { border-color: var(--tube); } h2.tape { border-color: var(--tape); } h2.codec { border-color: var(--codec); }
+  h3 { font-size: 19px; margin: 34px 0 8px; }
+  p, li { max-width: 74ch; }
+  .hero { background: var(--panel); border-radius: 20px; padding: 28px 30px 24px; border: 1px solid var(--line); }
+  .hero .sub { color: var(--dim); font-size: 18px; margin: 0; }
+  .stripe { height: 8px; border-radius: 4px; margin: 18px 0 0;
+            background: linear-gradient(90deg, var(--tube) 0 33%, var(--tape) 33% 66%, var(--codec) 66% 100%); }
+  .k { display: inline-block; font-size: 0.78em; font-weight: 600; letter-spacing: 0.07em; line-height: 1.5;
+       padding: 0 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
+       white-space: nowrap; vertical-align: 0.06em; }
+  .k.tube { border-color: var(--tube); color: #7a5822; } .k.tape { border-color: var(--tape); color: #2f4f63; }
+  .k.codec { border-color: var(--codec); color: #55406a; } .k.global { border-color: var(--global); color: #6e3c2c; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 20px; margin: 18px 0; }
+  .box > :first-child { margin-top: 0; } .box > :last-child { margin-bottom: 0; }
+  .box .label { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); margin: 0 0 4px; }
+  .deep { background: var(--soft); }
+  .note { border-left: 5px solid var(--global); }
+  table { border-collapse: collapse; width: 100%; background: var(--panel); font-size: 14.5px; margin: 14px 0 6px;
+          border: 1px solid var(--line); }
+  th, td { padding: 7px 10px; border-bottom: 1px solid #ecebe7; text-align: left; vertical-align: top; }
+  th { background: var(--soft); font-weight: 600; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  caption { caption-side: bottom; text-align: left; color: var(--dim); font-size: 13.5px; padding: 6px 2px 0; }
+  .toc { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 22px; margin: 24px 0; }
+  .toc ol { margin: 6px 0 0; padding-left: 22px; columns: 2; column-gap: 32px; }
+  .toc li { margin: 2px 0; break-inside: avoid; }
+  .formula { font-family: "Menlo", "SF Mono", monospace; font-size: 14px; background: var(--panel); border: 1px solid var(--line);
+             border-radius: 8px; padding: 8px 12px; overflow-x: auto; white-space: pre; }
+  .muted { color: var(--dim); }
+  .small { font-size: 14px; }
+  ol.refs li { margin: 6px 0; }
+  footer { color: var(--dim); font-size: 14px; margin-top: 64px; border-top: 1px solid var(--line); padding-top: 16px; }
+  @media (max-width: 700px) { .toc ol { columns: 1; } main { padding: 20px 16px 64px; } }
+  @media print {
+    body { background: white; font-size: 11pt; }
+    main { max-width: none; padding: 0; }
+    h2 { break-after: avoid; } table, .box { break-inside: avoid; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<div class="hero">
+  <h1>Slitage</h1>
+  <p class="sub">Rör, band och ljudkodek i ett plugin – referensmanual · version 1.0 · Lindra Audio</p>
+  <div class="stripe" aria-hidden="true"></div>
+</div>
+
+<nav class="toc" aria-label="Innehåll">
+  <strong>Innehåll</strong>
+  <ol>
+    <li><a href="#om">Översikt</a></li>
+    <li><a href="#installera">Installera</a></li>
+    <li><a href="#snabbstart">Snabbstart</a></li>
+    <li><a href="#granssnitt">Gränssnittet</a></li>
+    <li><a href="#ror">Röret</a></li>
+    <li><a href="#band">Bandet</a></li>
+    <li><a href="#kodek">Kodeken</a></li>
+    <li><a href="#kedja">Signalkedja, nivåer och latens</a></li>
+    <li><a href="#forinstallningar">Förinställningar</a></li>
+    <li><a href="#parametrar">Parameterlista</a></li>
+    <li><a href="#matvarden">Mätvärden och verifiering</a></li>
+    <li><a href="#referenser">Referenser</a></li>
+    <li><a href="#programmet">Om programmet</a></li>
+  </ol>
+</nav>
+
+<!-- ===================================================================================== -->
+<h2 id="om">1. Översikt</h2>
+
+<p>Slitage samlar tre sätt som ljud slits på i en kedja, i valfri ordning:</p>
+<ul>
+  <li><strong>Röret</strong> – ett triodsteg med jordad katod (12AX7, 12AT7 eller 12AU7) eller ett push-pull-slutsteg i klass AB1 (6L6GC eller EL34): mättnad, övertoner och blocking.</li>
+  <li><strong>Bandet</strong> – en bandspelare, kassett eller rullband: magnetisk hysteres, utjämning enligt IEC, NAB och AES, uppspelningsförluster, head bump, brus och svaj.</li>
+  <li><strong>Kodeken</strong> – en perceptuell transformkodek av samma slag som MP3 och AAC, med paketförlust och jitter som i ett nätverk.</li>
+</ul>
+<p>Runt röret och bandet ligger en <strong>emfas</strong>: en bas- och en diskanthylla före, och exakt den motsatta kurvan efter. Den styr vilka frekvenser som mättas först utan att ändra frekvensgången (<a href="#emfas">avsnitt 8.3</a>).</p>
+<p>Varje del bygger på publicerad forskning och etablerade standarder (<a href="#referenser">kapitel 12</a>). Mätvärdena i manualen kommer från Slitages automatiska tester, som körs före varje release (<a href="#matvarden">kapitel 11</a>).</p>
+
+<h3>Principer</h3>
+<ul>
+  <li><strong>Lika nivå.</strong> Inriktningstonen, 1 kHz vid 0 VU (−18 dBFS RMS enligt EBU R 68, om ingen annan kalibrering valts), kommer ut med samma nivå oavsett <span class="k">DRIVE</span>, <span class="k">BIAS</span> och emfas. Alla förinställningar utom <em>Bad Connection</em> håller den inom 0,2 dB. Jämförelser gäller därför klang, inte loudness.</li>
+  <li><strong>Konstant latens.</strong> Inställningar, blocklängd och förbikoppling ändrar aldrig latensen. Bara latensläget gör det (<a href="#kedja">kapitel 8</a>).</li>
+  <li><strong>Bitexakt referens.</strong> Med alla tre sektioner avstängda kommer originalet ut bit för bit, bara fördröjt.</li>
+  <li><strong>Lugna mätare.</strong> Mätarna rör sig som riktiga instrument, utan flimmer och snabba hopp. Siffrorna vid nivåmätarna uppdateras ungefär tre gånger per sekund.</li>
+</ul>
+
+<!-- ===================================================================================== -->
+<h2 id="installera">2. Installera</h2>
+
+<ol>
+  <li>Högerklicka på <strong>Installera Slitage.command</strong> och välj <em>Öppna</em>. Skriptet kopierar Audio Unit- och VST3-versionen till din användares plugin-mappar och den fristående appen till <code>~/Applications</code>.</li>
+  <li>Starta om musikprogrammet. Slitage ligger under tillverkaren <strong>Lindra Audio</strong>.</li>
+</ol>
+
+<p>Krav: macOS 12 eller senare, Apple Silicon eller Intel, och ett värdprogram för AU eller VST3 (till exempel Logic Pro, Reaper, Ableton Live, Cubase eller Studio One). Den fristående appen behandlar ljudkortets ingång.</p>
+
+<div class="box note">
+  <p class="label">Pro Tools</p>
+  <p>AAX-versionen måste signeras med Avid/PACE (PACE Eden-verktygen) innan Pro Tools kan ladda den. Den osignerade versionen ligger i mappen <code>AAX (unsigned)</code>.</p>
+</div>
+
+<p>Manualen öppnas också inifrån pluginet: menyn <span class="k">⋯</span> uppe till höger → <em>User manual (svenska)</em>. Egna förinställningar sparas som filer i <code>~/Music/Slitage/Presets</code> och kan kopieras mellan datorer.</p>
+
+<!-- ===================================================================================== -->
+<h2 id="snabbstart">3. Snabbstart</h2>
+
+<ol>
+  <li>Lägg Slitage som insert på ett spår eller en buss. <em>Default</em> har lite av allt.</li>
+  <li>Klicka på förinställningens namn för menyn, ordnad efter användning: <em>Starting Points</em>, <em>Drums</em>, <em>Bass</em>, <em>Vocals</em>, <em>Keys and Guitars</em>, <em>Mix Bus and Master</em>, <em>Lo-Fi and Texture</em> och <em>Network</em>. Pilarna bredvid namnet stegar.</li>
+  <li>Slå av och på sektionerna med strömbrytarna i de färgade banden (vit = på, svart = av).</li>
+  <li>Ordna kedjan under <span class="k global">SIGNAL CHAIN</span>: klicka på en ruta och välj sektion.</li>
+  <li>Jämför med <span class="k">BYPASS</span>, eller mellan <span class="k">A</span> och <span class="k">B</span>, på samma latens och nivå.</li>
+  <li>Spelar du in eller medhör genom Slitage: slå på <span class="k global">LOW LATENCY</span>.</li>
+</ol>
+
+<p>Håll pekaren över ett reglage för en kort beskrivning (på engelska). Över förinställningens namn står dess kategori och vad den gör.</p>
+
+<!-- ===================================================================================== -->
+<h2 id="granssnitt">4. Gränssnittet</h2>
+
+<p>Fönstret ändrar storlek från nedre högra hörnet. Allt skalas, även texten, så gränssnittet går att läsa på stora skärmar och projektorer.</p>
+
+<h3>Överst</h3>
+<table>
+  <tr><th style="width:30%">Del</th><th>Funktion</th></tr>
+  <tr><td>Förinställningens namn</td><td>Klicka för menyn. <span class="k">‹</span> <span class="k">›</span> går till föregående och nästa förinställning. En stjärna efter namnet betyder att inställningen har ändrats.</td></tr>
+  <tr><td><span class="k">SAVE</span></td><td>Sparar inställningen som en egen förinställning (under <em>User presets</em> i menyn).</td></tr>
+  <tr><td><span class="k">A</span> <span class="k">B</span></td><td>Två oberoende inställningar som sparas med projektet.</td></tr>
+  <tr><td><span class="k">A &gt; B</span></td><td>Kopierar den aktiva inställningen till den andra platsen (<span class="k">B &gt; A</span> när B är aktiv).</td></tr>
+  <tr><td>Ångra och gör om</td><td>Ångrar och gör om ändringar av reglagen.</td></tr>
+  <tr><td><span class="k">BYPASS</span></td><td>Förbikoppling med samma latens.</td></tr>
+  <tr><td><span class="k">⋯</span></td><td>Manualen och versionsinformation.</td></tr>
+</table>
+
+<h3>Sektionerna</h3>
+<p>Varje sektion är en platta med ett färgat band (namn och strömbrytare), en mätare och reglagen nedanför: guld för röret, blått för bandet och violett för kodeken. Plattorna står i signalkedjans ordning. En avstängd sektion blir grå. Röret har en VU-mätare, bandet ett oskilloskop och kodeken en goniometer; de beskrivs under respektive sektion.</p>
+
+<h3>Nederst</h3>
+<table>
+  <tr><th style="width:30%">Del</th><th>Funktion</th></tr>
+  <tr><td><span class="k global">SIGNAL CHAIN</span></td><td>Ordningen mellan sektionerna, som tre rutor mellan IN och OUT. Klicka på en ruta och välj vilken sektion som ska ligga där; den byter plats med sektionen som låg där, och plattorna följer med.</td></tr>
+  <tr><td><span class="k global">EMPHASIS</span></td><td>Emfas runt röret och bandet: <span class="k global">LOW</span> och <span class="k global">HIGH</span> höjer eller sänker en bas- och en diskanthylla före dem, ±12 dB, och samma kurva motsatt efter. <span class="k global">FREQ</span> är hyllans frekvens. Se <a href="#emfas">avsnitt 8.3</a>.</td></tr>
+  <tr><td><span class="k global">INPUT</span></td><td>Nivån in i kedjan, ±24 dB. Driver alla sektioner och kompenseras inte.</td></tr>
+  <tr><td><span class="k global">OUTPUT</span></td><td>Nivån ut, ±24 dB.</td></tr>
+  <tr><td><span class="k global">MIX</span></td><td>Blandning av original och bearbetat ljud. Originalet ligger exakt i tid, så inga fasfel uppstår av fördröjningen.</td></tr>
+  <tr><td><span class="k">LEVELS</span></td><td>Nivåmätare för in- och utsignal. Stapeln visar RMS (300 ms), strecket toppnivån (ligger kvar 1 s, sjunker sedan 15 dB/s). Siffran är den högsta toppen under de senaste två sekunderna och blir röd i två sekunder när toppen når 0 dBFS.</td></tr>
+  <tr><td><span class="k">0 VU = −18 dBFS</span></td><td>Kalibreringen: den nivå som röret och bandet behandlar som 0 VU. Klicka för att välja. Se <a href="#kalibrering">avsnitt 8.2</a>.</td></tr>
+  <tr><td>Latens</td><td>Pluginets fördröjning just nu, i millisekunder.</td></tr>
+  <tr><td><span class="k global">LOW LATENCY</span></td><td>Latensläget för inspelning och medhörning: 4 ms i stället för 55 ms vid 48 kHz. Kodeken tas ur kedjan och wow begränsas till 0,5 %. Se <a href="#lag-latens">avsnitt 8.5</a>.</td></tr>
+</table>
+
+<h3>Vreden</h3>
+<p>Dra uppåt eller åt sidan för att vrida. Med Shift följer vredet musens hastighet, så långsamma rörelser ger fina steg. Dubbelklick ger standardvärdet.</p>
+<p><strong>Exakta värden.</strong> Klicka på värdet under ett vred och skriv in ett nytt. Enter eller ett klick utanför fältet sätter värdet, Escape lämnar det som det var. Enheten behöver inte skrivas, och både decimalkomma och decimalpunkt går bra: <code>-6</code>, <code>−6 dB</code>, <code>4,5 kHz</code>, <code>4k</code>, <code>128k</code>, <code>50 %</code>. Vid <span class="k tape">HISS</span> går det också att skriva <code>Off</code>. Ett värde utanför området blir områdets gräns, och text som inte är ett värde ändrar ingenting. Varje inskrivet värde blir ett eget steg i ångra-historiken.</p>
+
+<!-- ===================================================================================== -->
+<h2 id="ror" class="tube">5. Röret</h2>
+
+<p>Röret är antingen ett förstärkarrör (<span class="k tube">PREAMP</span>: 12AX7, 12AT7 eller 12AU7), som i en förförstärkare, eller ett par slutrör (<span class="k tube">POWER</span>: 6L6GC eller EL34), som i en effektförstärkare. Texten i det guldfärgade bandet visar vilket: <em>triode gain stage</em> eller <em>push-pull power stage</em>.</p>
+
+<h3>Förstärkarrören</h3>
+<p>Ett förstärkarsteg med jordad katod. Signalen når gallret via en kopplingskondensator (22 nF) och ett gallermotstånd (68 kΩ), med ett gallerläckmotstånd (1 MΩ) till jord. Katoden är helt avkopplad, och anoden matas från 250 V genom anodmotståndet: 100 kΩ för 12AX7, 47 kΩ för 12AT7 och 22 kΩ för 12AU7.</p>
+<p>Anodströmmen beräknas med Korens triodmodell och hans publicerade konstanter. Anodspänningen följer av lastlinjen. När gallret blir positivt mot katoden leder det ström enligt en mjuk 3/2-potenslag (Dempwolf och Zölzer); spänningen faller då över gallermotståndet och toppen trycks ihop mjukt.</p>
+
+<div class="box deep">
+  <p class="label">Korens modell</p>
+  <div class="formula">E1 = (Vak / kp) · ln(1 + exp(kp · (1/μ + Vgk / √(kvb + Vak²))))
+Ia = (E1^ex / kg1) · (1 + sgn(E1))</div>
+  <p class="small">Vak är anodspänningen och Vgk gallerspänningen, båda mot katoden. Konstanterna (μ, ex, kg1, kp, kvb) är 12AX7: 100, 1,4, 1060, 600, 300 · 12AT7: 60, 1,35, 460, 300, 300 · 12AU7: 21,5, 1,3, 1180, 84, 300.</p>
+</div>
+
+<p><strong>Övertoner.</strong> Kurvan är osymmetrisk: åt ena hållet stryps strömmen (cut-off), åt andra börjar gallret leda. Måttlig drivning ger därför framför allt andra övertonen; vid hård drivning klipps båda sidorna och de udda övertonerna tar över. Andra övertonen är starkare än den tredje upp till +12 dB <span class="k tube">DRIVE</span>.</p>
+<p><strong>Blocking.</strong> När gallret leder laddas kopplingskondensatorn upp och arbetspunkten flyttas mot cut-off. Steget återhämtar sig genom gallerläckmotståndet med tidskonstanten 1 MΩ · 22 nF ≈ 22 ms, vilket ger en dynamisk kompression efter kraftiga toppar.</p>
+<p><strong>Ingen vikning.</strong> Röret körs med fyrfaldig översampling vid 44,1 och 48 kHz (tvåfaldig vid 88,2/96 kHz) och med antiderivata-antialiasing (ADAA) av första ordningen (Parker m.fl., Bilbao m.fl.). En ton på 9 kHz vid +24 dB drive har allt som inte är övertoner 90 dB under grundtonen.</p>
+
+<h3>Slutrören</h3>
+<p>Två slutrör i push-pull, klass AB1 med fast bias. Fasvändaren driver rören från var sin sida, och anoderna arbetar mot primärlindningen på en utgångstransformator, som i modellen är ideal. Kopplingen är databladens:</p>
+<table>
+  <tr><th></th><th>6L6GC</th><th>EL34</th></tr>
+  <tr><td>Anodspänning i vila</td><td>450 V</td><td>420 V</td></tr>
+  <tr><td>Skärmgaller</td><td>400 V, styv matning</td><td>425 V genom ett gemensamt motstånd på 1 kΩ, inte avkopplat</td></tr>
+  <tr><td>Gallerförspänning</td><td>−37 V</td><td>−38 V</td></tr>
+  <tr><td>Last, anod till anod</td><td>5,6 kΩ</td><td>3,4 kΩ</td></tr>
+  <tr><td>Viloström per rör</td><td>58 mA</td><td>30 mA</td></tr>
+  <tr><td>Full effekt enligt databladet</td><td>55 W, 1,8 % distorsion</td><td>55 W, 5 % distorsion</td></tr>
+  <caption>6L6GC enligt GE:s datablad (klass AB1), EL34 enligt Ei-RC:s datablad (push-pull med fast bias).</caption>
+</table>
+<p>Strömmarna beräknas med Korens pentodmodell, utökad med en term för anodresistansen. Konstanterna är anpassade till databladen: för 6L6GC till GE:s två driftpunkter i klass AB1 (uteffekt, distorsion, vilo- och toppström), för EL34 till anod- och överföringskurvorna och de fyra push-pull-driftpunkterna i Ei-RC:s blad. Skärmgallret tar en andel av strömmen som växer när anoden faller mot knät. För EL34 sjunker då skärmspänningen över det gemensamma motståndet.</p>
+
+<div class="box deep">
+  <p class="label">Korens pentodmodell</p>
+  <div class="formula">E1 = (Vg2 / kp) · ln(1 + exp(kp · (1/μ + Vg1 / Vg2)))
+K = 2 · E1^ex / kg1
+Ia = K · atan(Va / kvb) · (1 + λ · Va)
+Ig2 = K · ((1 + σ) · π/2 − atan(Va / kvb))</div>
+  <p class="small">Va är anodspänningen, Vg1 och Vg2 styrgallrets och skärmgallrets spänning, alla mot katoden. Konstanterna (μ, ex, kg1, kp, kvb, λ, σ) är 6L6GC: 8,7, 1,377, 1854, 35,26, 10,53, 0, 0,03 · EL34: 13,0, 1,469, 991,7, 45,17, 12,35, 0,000747, 0,173.</p>
+</div>
+
+<p><strong>Gallerkretsen.</strong> Varje rör drivs från en källa på 33 kΩ genom en kopplingskondensator (0,22 µF) och ett gallerstoppmotstånd (1,5 kΩ), med ett gallerläckmotstånd till biasspänningen: 100 kΩ för 6L6GC (databladets största värde vid fast bias) och 220 kΩ för EL34. Drivs gallret positivt leder det ström, kondensatorn laddas och den sidan trycks mot cut-off: blocking, som i ett överstyrt slutsteg. Steget återhämtar sig genom gallerläckmotståndet och drivkällan, med tidskonstanten (33 + 100) kΩ · 0,22 µF ≈ 29 ms för 6L6GC och (33 + 220) kΩ · 0,22 µF ≈ 56 ms för EL34.</p>
+<p><strong>Övertoner.</strong> I push-pull tar de jämna övertonerna ut varandra när drivningen är balanserad. Här är paret 2 % i obalans, som verkliga par. Under full effekt ger 6L6GC därför mest andra övertonen, och svagt; EL34 ger redan där mest tredje. Vid full effekt når gallren 0 V, gränsen för klass AB1. Det sker när 0 VU-tonen har +21 dB <span class="k tube">DRIVE</span>. Därifrån och uppåt tar de udda övertonerna över för båda rören, och distorsionen stiger med drivningen.</p>
+<p><strong>Bias</strong> är viloströmmen per rör. Kall bias ger övergångsdistorsion (crossover): förstärkningen stiger med nivån, när det andra röret börjar leda, och tredje övertonen blir stark.</p>
+<p><strong>Ingen vikning.</strong> Inuti röret räknas slutsteget med ytterligare fyrfaldig översampling, till 705,6 eller 768 kHz, med halvbandsfilter (Kaiserfönster, 23 och 19 tappar) och antiderivata-antialiasing av första ordningen. Anodspänningen löses exakt för varje sampel. En ton på 9 kHz vid +24 dB drive har allt som inte är övertoner 102 dB (6L6GC) respektive 89 dB (EL34) under grundtonen. Den inre översamplingen lägger 0,08–0,09 ms till latensen (4 sampel vid 44,1 och 48 kHz). Alla rörtyper har den, så latensen är densamma vilket rör som än väljs.</p>
+
+<h3>Reglage</h3>
+<table>
+  <tr><th style="width:24%">Reglage</th><th>Funktion</th></tr>
+  <tr><td><span class="k tube">TYPE</span></td><td><span class="k tube">PREAMP</span>: 12AX7 (μ = 100), 12AT7 (μ = 60) eller 12AU7 (μ = 21,5), var och en med sin egen arbetspunkt och anodlast. <span class="k tube">POWER</span>: ett par 6L6GC eller EL34. Byte av rör tonas ut och in.</td></tr>
+  <tr><td><span class="k tube">DRIVE</span></td><td>Nivån vid gallret, −12 till +36 dB relativt nominell nivå. Utnivån kompenseras så att 0 VU-tonen behåller sin nivå. För slutrören ger +21 dB full effekt med 0 VU-tonen.</td></tr>
+  <tr><td><span class="k tube">BIAS</span></td><td>Förstärkarrören: arbetspunkten. −100 % är kall (mot cut-off), +100 % varm (mot gallerström), 0 % nominell. Slutrören: viloströmmen per rör, från en femtedel av den nominella (−100 %) via den nominella (0 %) till gränsen för anodförlusten (+100 %). Det är 11,6, 58,0 och 66,7 mA för 6L6GC (gräns 30 W) och 6,0, 30,0 och 59,5 mA för EL34 (gräns 25 W).</td></tr>
+</table>
+
+<h3>VU-mätaren</h3>
+<p><strong>GRID LEVEL</strong> visar nivån vid gallret med VU-ballistik enligt IEC 60268-17: 99 % av utslaget efter 300 ms och 1–1,5 % översväng. Mätaren visar medelnivån, inte topparna. Den läser signalen där den når röret, alltså efter <span class="k global">INPUT</span> och de sektioner som står före röret. Vid stereo visar nålen den starkare kanalen.</p>
+<p><strong>0 VU</strong> betyder att topparna i en sinuston precis når gallerströmspunkten vid nominell bias, där steget börjar komprimera. 0 VU-tonen (−18 dBFS) visar −15 VU vid +6 dB drive och 0 VU vid +21 dB. Musik har högre toppar än medelnivån och når gallerström redan när nålen står under 0 VU. Bias ändrar inte utslaget, bara var på skalan gallret börjar leda: tidigare med varm bias, senare med kall. För slutrören är gallerströmspunkten också full effekt: vid 0 VU och nominell bias når gallren 0 V.</p>
+<p>Spegeln längs skalan används för parallaxfri avläsning: läs av när nålen täcker sin egen spegelbild.</p>
+
+<h3>Mätvärden</h3>
+<p>Förstärkarrören:</p>
+<table>
+  <tr><th>DRIVE</th><th class="n">12AX7</th><th class="n">12AT7</th><th class="n">12AU7</th></tr>
+  <tr><td>0 dB</td><td class="n">0,44 %</td><td class="n">0,52 %</td><td class="n">0,58 %</td></tr>
+  <tr><td>+6 dB</td><td class="n">0,88 %</td><td class="n">1,03 %</td><td class="n">1,16 %</td></tr>
+  <tr><td>+12 dB</td><td class="n">1,74 %</td><td class="n">2,06 %</td><td class="n">2,31 %</td></tr>
+  <tr><td>+18 dB</td><td class="n">3,20 %</td><td class="n">4,02 %</td><td class="n">4,58 %</td></tr>
+  <tr><td>+24 dB</td><td class="n">9,46 %</td><td class="n">7,89 %</td><td class="n">8,48 %</td></tr>
+  <tr><td>+30 dB</td><td class="n">33,3 %</td><td class="n">27,4 %</td><td class="n">25,1 %</td></tr>
+  <caption>THD för 0 VU-tonen (1 kHz, −18 dBFS RMS) vid nominell bias. Nivåfelet är högst 0,05 dB i alla fall.</caption>
+</table>
+<p>Med 12AX7 och +18 dB drive: nominell bias 3,20 % THD, kall bias 8,94 % och varm bias 6,00 %.</p>
+
+<p>Slutrören:</p>
+<table>
+  <tr><th>DRIVE</th><th class="n">6L6GC</th><th class="n">EL34</th></tr>
+  <tr><td>0 dB</td><td class="n">0,15 %</td><td class="n">0,38 %</td></tr>
+  <tr><td>+6 dB</td><td class="n">0,30 %</td><td class="n">0,96 %</td></tr>
+  <tr><td>+12 dB</td><td class="n">0,56 %</td><td class="n">2,59 %</td></tr>
+  <tr><td>+18 dB</td><td class="n">0,86 %</td><td class="n">4,86 %</td></tr>
+  <tr><td>+21 dB (full effekt)</td><td class="n">2,73 %</td><td class="n">4,03 %</td></tr>
+  <tr><td>+24 dB</td><td class="n">10,2 %</td><td class="n">8,63 %</td></tr>
+  <tr><td>+30 dB</td><td class="n">16,8 %</td><td class="n">18,7 %</td></tr>
+  <caption>THD för 0 VU-tonen vid nominell bias. Nivåfelet är högst 0,08 dB vid alla värden på DRIVE och BIAS.</caption>
+</table>
+<p>Vid +12 dB drive och nominell bias ligger andra och tredje övertonen 45,0 och 78,1 dB under grundtonen för 6L6GC, 39,7 och 32,5 dB för EL34. Med kall bias blir THD 3,70 % (6L6GC) och 8,81 % (EL34), med tredje övertonen 29,0 respektive 21,3 dB under grundtonen. Förstärkningen för 6L6GC stiger då från −1,00 dB vid −40 dBFS till +3,11 dB vid −10 dBFS. Med varm bias blir THD 0,55 % och 0,97 %. Förbi full effekt trycks tonerna ihop: 8 dB över 0 VU faller förstärkningen 4,2 dB för 6L6GC vid +18 dB och 7,7 dB för EL34 vid +24 dB.</p>
+<p>Mot databladen, statiskt och med balanserad drivning: 6L6GC vilar på 58,4 mA per rör (bladet: 58 mA) och ger 56,5 W med 1,77 % distorsion vid full effekt (55 W, 1,8 %). EL34 vilar på 29,8 mA (30 mA) och ger 55,4 W med 3,45 % distorsion (55 W, 5 %).</p>
+
+<!-- ===================================================================================== -->
+<h2 id="band" class="tape">6. Bandet</h2>
+
+<h3>Modell</h3>
+<p>Signalen går genom en bandspelare i samma ordning som i verkligheten: inspelningsutjämning, magnetisering med hysteres, bandbrus, uppspelningsutjämning, uppspelningsförluster och head bump, och sist variationer i bandhastighet (svaj).</p>
+<p><strong>Hysteres.</strong> Magnetiseringen M som fältet H ger beräknas med Jiles–Athertons modell för ferromagnetisk hysteres, löst för varje sampel med fjärde ordningens Runge–Kutta (som hos Chowdhury). Mot bandets mättnadsnivå planar kurvan ut: hög inspelningsnivå trycker ihop topparna mjukt och ger framför allt tredje övertonen.</p>
+<p><strong>Bias.</strong> <span class="k tape">BIAS</span> styr hur reversibel magnetiseringen är, alltså hur öppen hysteresloopen blir. Underbias ger en vid loop, mer distorsion och något mer diskant. Överbias ger en nästan linjär kurva men raderar korta våglängder, så diskanten sjunker. Vid 15 ips och +6 dB: underbias 3,25 % THD, nominell 1,09 %, överbias 1,04 %. Vid 10 kHz: överbias −2,4 dB, underbias +0,6 dB.</p>
+<p><strong>Utjämning.</strong> Inspelningsutjämningen höjer diskanten före bandet och uppspelningsutjämningen sänker den lika mycket efteråt. Därför når diskanten mättnad först.</p>
+<p><strong>Uppspelningsförluster.</strong> Våglängden på bandet är hastigheten delad med frekvensen. Avståndet mellan band och huvud (Wallaces avståndsförlust, 54,6·d/λ dB) och spaltbredden tar bort diskant, mer ju lägre hastigheten är.</p>
+<p><strong>Head bump.</strong> När våglängden blir ungefär lika lång som huvudets kontaktyta fångar uppspelningshuvudet extra flöde: en topp i basen och en liten svacka ovanför. Frekvensen följer hastigheten (tabellen nedan).</p>
+<p><strong>Svaj.</strong> Wow är långsamma hastighetsvariationer (tre komponenter, 0,42–1,63 Hz) och flutter snabbare (fyra komponenter, 6,3–31 Hz). Frekvenserna vandrar långsamt och slumpmässigt. Svajet är detsamma i båda kanalerna, som på en riktig maskin.</p>
+<p><strong>Brus.</strong> Bandbruset läggs till på bandet och går genom uppspelningskedjan, så det får bandets klangfärg. Nivån gäller vid DRIVE 0 dB; högre inspelningsnivå sänker bruset i förhållande till musiken.</p>
+
+<h3>Hastigheter och standarder</h3>
+<table>
+  <tr><th>SPEED</th><th>Standard</th><th class="n">Diskant</th><th class="n">Bas</th><th class="n">Förluster −3 dB</th><th class="n">Head bump</th></tr>
+  <tr><td>1⅞ ips</td><td>Kassett, IEC typ I</td><td class="n">120 µs</td><td class="n">3180 µs</td><td class="n">12 kHz</td><td class="n">70 Hz, +2,5 dB</td></tr>
+  <tr><td>3¾ ips</td><td>NAB</td><td class="n">90 µs</td><td class="n">3180 µs</td><td class="n">13 kHz</td><td class="n">22 Hz, +2,5 dB</td></tr>
+  <tr><td>7½ ips</td><td>IEC 1 (CCIR)</td><td class="n">70 µs</td><td class="n">–</td><td class="n">16 kHz</td><td class="n">28 Hz, +2,2 dB</td></tr>
+  <tr><td>15 ips</td><td>IEC 1 (CCIR)</td><td class="n">35 µs</td><td class="n">–</td><td class="n">22 kHz</td><td class="n">52 Hz, +1,8 dB</td></tr>
+  <tr><td>30 ips</td><td>AES</td><td class="n">17,5 µs</td><td class="n">–</td><td class="n">28 kHz</td><td class="n">100 Hz, +1,3 dB</td></tr>
+  <caption>Tidskonstanterna följer IEC 60094, NAB och AES. Förluster och head bump är typiska värden för respektive hastighet.</caption>
+</table>
+
+<h3>Reglage</h3>
+<table>
+  <tr><th style="width:24%">Reglage</th><th>Funktion</th></tr>
+  <tr><td><span class="k tape">SPEED</span></td><td><span class="k tape">CASSETTE</span>: 1.875 ips. <span class="k tape">REEL TO REEL</span>: 3.75, 7.5, 15 och 30 ips. Utjämningen följer tabellen ovan. Byte av hastighet tonas ut och in.</td></tr>
+  <tr><td><span class="k tape">DRIVE</span></td><td>Inspelningsnivå relativt inriktningsnivån, −12 till +24 dB. Vid 0 dB spelas 0 VU-tonen in på bandets inriktningsnivå. Utnivån kompenseras.</td></tr>
+  <tr><td><span class="k tape">BIAS</span></td><td>−100 % är underbias, +100 % överbias, 0 % nominell.</td></tr>
+  <tr><td><span class="k tape">WOW</span></td><td>Långsamt svaj, upp till 2,5 % toppavvikelse (0,5 % i läget LOW LATENCY).</td></tr>
+  <tr><td><span class="k tape">FLUTTER</span></td><td>Snabbt svaj, upp till 0,6 % toppavvikelse.</td></tr>
+  <tr><td><span class="k tape">HISS</span></td><td>Bandbrus, av eller −100 till −40 dBFS RMS vid DRIVE 0 dB.</td></tr>
+</table>
+
+<p><span class="k tape">WOW</span> och <span class="k tape">FLUTTER</span> har kvadratisk skala, så att den nedre halvan av vreden får de fina steg som realistiska maskiner behöver:</p>
+<table>
+  <tr><th>Vredet</th><th class="n">10 %</th><th class="n">20 %</th><th class="n">30 %</th><th class="n">40 %</th><th class="n">50 %</th><th class="n">70 %</th><th class="n">100 %</th></tr>
+  <tr><td>WOW</td><td class="n">0,025 %</td><td class="n">0,10 %</td><td class="n">0,23 %</td><td class="n">0,40 %</td><td class="n">0,63 %</td><td class="n">1,2 %</td><td class="n">2,5 %</td></tr>
+  <tr><td>FLUTTER</td><td class="n">0,006 %</td><td class="n">0,024 %</td><td class="n">0,054 %</td><td class="n">0,096 %</td><td class="n">0,15 %</td><td class="n">0,29 %</td><td class="n">0,6 %</td></tr>
+  <caption>Toppavvikelse i bandhastighet. En studiobandspelare i gott skick har svaj långt under 0,1 %.</caption>
+</table>
+
+<h3>Oskilloskopet</h3>
+<p>Visar vågformen in i bandet (ljusgrå) och ut ur det (blåsvart), i mono som medelvärdet av kanalerna, 2 ms per ruta och 20 ms i bild. Bandets fördröjning är borträknad i båda latenslägena, så kurvorna ligger rätt i tid mot varandra: där de skiljer sig har bandet ändrat ljudet.</p>
+<p>Skalan följer nivån i steg om 1–2–5, som volt per ruta på ett riktigt oskilloskop: den byts direkt när nivån stiger och efter en stund när den sjunker. Bilden triggas på en uppåtgående nollgenomgång i insignalen, så en jämn ton står still. Varje kolumn visar minsta och högsta värdet i sin tidsbit.</p>
+<p>Avläsning: vid mättnad blir topparna i utkurvan rundare och lägre än i inkurvan; vid 1⅞ och 3¾ ips blir utkurvan slätare (diskanten försvinner); med wow glider utkurvan långsamt fram och tillbaka mot inkurvan.</p>
+
+<h3>Mätvärden</h3>
+<table>
+  <tr><th>Hz</th><th class="n">40</th><th class="n">63</th><th class="n">100</th><th class="n">250</th><th class="n">1k</th><th class="n">4k</th><th class="n">8k</th><th class="n">12,5k</th><th class="n">16k</th><th class="n">20k</th></tr>
+  <tr><td>7½ ips</td><td class="n">+1,0</td><td class="n">−0,5</td><td class="n">−0,2</td><td class="n">0,0</td><td class="n">0,0</td><td class="n">−0,1</td><td class="n">−0,6</td><td class="n">−1,6</td><td class="n">−3,0</td><td class="n">−4,9</td></tr>
+  <tr><td>15 ips</td><td class="n">+1,1</td><td class="n">+1,2</td><td class="n">−0,3</td><td class="n">−0,1</td><td class="n">0,0</td><td class="n">−0,1</td><td class="n">−0,3</td><td class="n">−0,7</td><td class="n">−1,3</td><td class="n">−2,3</td></tr>
+  <tr><td>30 ips</td><td class="n">−0,3</td><td class="n">+0,4</td><td class="n">+1,2</td><td class="n">−0,4</td><td class="n">0,0</td><td class="n">−0,1</td><td class="n">−0,2</td><td class="n">−0,4</td><td class="n">−0,7</td><td class="n">−1,2</td></tr>
+  <caption>Frekvensgång i dB relativt 1 kHz, mätt 18 dB under inriktningsnivån. Mätningen avviker högst 0,05 dB från konstruktionskurvan.</caption>
+</table>
+<p>Maximal utnivå (MOL, 3 % THD) vid 15 ips och nominell bias: 10,7 dB över inriktningsnivån. Professionella band har typiskt sin MOL 6–12 dB över inriktningsnivån.</p>
+
+<!-- ===================================================================================== -->
+<h2 id="kodek" class="codec">7. Kodeken</h2>
+
+<h3>Princip</h3>
+<p>En perceptuell kodek sparar det som går att höra, inte vågformen. Starka ljud maskerar svagare ljud nära i frekvens, och ljud under hörtröskeln hörs inte. Kodeken räknar för varje band och block ut hur mycket brus som kan gömmas där och kvantiserar så grovt bitbudgeten kräver.</p>
+
+<h3>Steg</h3>
+<ol>
+  <li><strong>Transform.</strong> Block som överlappar till hälften görs om med MDCT och sinusfönster. Tidsaliasingen tar ut sig mellan blocken, så utan kvantisering blir resultatet exakt originalet (Princen och Bradley).</li>
+  <li><strong>Psykoakustisk modell.</strong> En förenklad form av psykoakustisk modell 2 i ISO/IEC 11172-3: tonalitet per frekvensområde, maskering spridd över kritiska band (Bark-skalan enligt Zwicker och Terhardt) med Schroeder, Atal och Halls spridningsfunktion, Johnstons avstånd för ton som maskerar brus och brus som maskerar ton, och hörtröskeln i tystnad (Terhardt) som nedre gräns.</li>
+  <li><strong>Bandbredd.</strong> Vid låga bithastigheter tas det översta registret bort helt, enligt LAME:s tabell.</li>
+  <li><strong>Joint stereo.</strong> När vänster och höger liknar varandra kodas mitt (L+R) och sida (L−R), med samma beslut som i LAME. Båda kanalerna får då den lägre av de två maskeringströsklarna, så att bruset inte avslöjas genom binaural avmaskering.</li>
+  <li><strong>Hastighetsstyrning.</strong> Blockets maskeringströskel flyttas upp eller ner (NMR, noise-to-mask ratio) tills blocket ryms i bitbudgeten. En bitreservoar, som i MP3, låter svåra block låna bitar från enkla.</li>
+  <li><strong>Nätverket.</strong> Efter kodningen kan block tappas (paketförlust) eller komma i otakt (jitter).</li>
+</ol>
+
+<h3>Artefakter</h3>
+<ul>
+  <li><strong>Lågpass.</strong> Det översta registret saknas: 17 kHz vid 128 kbit/s i stereo, 5,5 kHz vid 32 kbit/s.</li>
+  <li><strong>Spektrala hål.</strong> Band som avrundas till noll och kommer och går från block till block ger en vattnig eller virvlande diskant.</li>
+  <li><strong>Kvantiseringsbrus.</strong> När NMR blir positiv hamnar bruset över maskeringströskeln och hörs som korn eller sus som följer musiken.</li>
+  <li><strong>Pre-echo.</strong> Kvantiseringsbruset sprids över hela blocket, även in i tystnaden före en ansats. Bakåtmaskeringen räcker bara några millisekunder, så långa block hörs på transienter. Korta block minskar pre-echo men ger sämre frekvensupplösning. Blocklängden väljs med <span class="k codec">BLOCK</span>.</li>
+  <li><strong>Stereofel.</strong> Utan joint stereo får sidan lika många bitar som mitten; bruset blir högre och olika i kanalerna.</li>
+  <li><strong>Nivåförlust vid de lägsta bithastigheterna.</strong> Vid 8 kbit/s räcker bitarna knappt till blockens sidoinformation. Nivån sjunker 7–10 dB, beroende på var en ton hamnar i blocken.</li>
+</ul>
+
+<h3>Paketförlust och jitter</h3>
+<p><strong>Paketförlust</strong> följer en Gilbert–Elliott-modell med två tillstånd, så förlusterna kommer i skurar (i snitt två block i rad). <span class="k codec">GAP</span> gör ett förlorat block till tystnad; <span class="k codec">REPEAT</span> spelar det senaste blocket igen (felmaskering).</p>
+<p><strong>Jitter</strong> flyttar varje avkodat block lite i tid, upp till 1,5 ms RMS vid 100 %. Ett tidsfel Δt ger fasfelet 2π·f·Δt, så i överlappet mellan blocken adderas höga frekvenser slumpmässigt medan låga adderas nästan rätt: diskanten blir skrovlig först.</p>
+
+<h3>Reglage</h3>
+<table>
+  <tr><th style="width:24%">Reglage</th><th>Funktion</th></tr>
+  <tr><td><span class="k codec">BLOCK</span></td><td>Blocklängd (steget mellan block): 1.3, 2.7, 5.3, 10.7 eller 21.3 ms vid 48 kHz. Det längsta motsvarar ett långt AAC-block (1024 sampel). Vid 44,1 kHz blir tiderna 9 % längre; vid 88,2–192 kHz skalas antalet sampel så att tiderna blir desamma.</td></tr>
+  <tr><td><span class="k codec">BITRATE</span></td><td>8–320 kbit/s, totalt för båda kanalerna.</td></tr>
+  <tr><td><span class="k codec">BANDWIDTH</span></td><td>Lågpassgräns, 1–20 kHz. Med <span class="k codec">AUTO</span> följer den bithastigheten enligt LAME:s tabell; stängs AUTO av behålls den gräns som gällde.</td></tr>
+  <tr><td><span class="k codec">PACKET LOSS</span></td><td>Andel förlorade block, 0–90 %.</td></tr>
+  <tr><td><span class="k codec">JITTER</span></td><td>Tidsfel per block, 0–100 % (100 % = 1,5 ms RMS).</td></tr>
+  <tr><td><span class="k codec">JOINT STEREO</span></td><td>Tillåter mitt/sida-kodning.</td></tr>
+  <tr><td><span class="k codec">GAP</span> / <span class="k codec">REPEAT</span></td><td>Vad som händer med förlorade block.</td></tr>
+  <tr><td><span class="k codec">LISTEN</span></td><td><span class="k codec">DECODED</span>: det avkodade ljudet. <span class="k codec">REMOVED</span>: originalet minus det avkodade. Summan av de två är exakt originalet.</td></tr>
+</table>
+<p>I läget LOW LATENCY står kodeken utanför kedjan; reglagen behåller sina värden.</p>
+
+<h3>Goniometern</h3>
+<p>Visar vänster mot höger, vriden 45 grader, för kodekens insignal (ljusgrå) och utsignal (violett). M, L, R och S är graverade i ringen; gradskalan har ett streck var femte grad och ett längre var 45:e. Varje sampel blir en punkt som bleknar under ungefär 0,2 s. Kodekens fördröjning är borträknad, så de två bilderna hör ihop i tid. Storleken följer nivån och växer inte under −40 dBFS. I läget LOW LATENCY står det LOW LATENCY på tavlan, eftersom kodeken då inte används.</p>
+<p>Avläsning: <strong>M</strong> (uppåt) är mono, <strong>L</strong> och <strong>R</strong> (diagonalerna) en kanal ensam, <strong>S</strong> (vågrätt) kanalerna i motfas; ju bredare stereo, desto rundare figur. Där det grå syns utanför det violetta har kodeken tagit bort något. Med joint stereo vid låg bithastighet blir det violetta smalare än det grå; utan joint stereo bredare och suddigare. En monosignal förblir ett lodrätt streck. Med <span class="k codec">LISTEN</span> på <span class="k codec">REMOVED</span> visar det violetta det borttagna, som är bredare än musiken.</p>
+<table>
+  <tr><th>Sidans förändring, dB</th><th class="n">320</th><th class="n">128</th><th class="n">64</th><th class="n">32</th><th class="n">16 kbit/s</th></tr>
+  <tr><td>Joint stereo</td><td class="n">−1,8</td><td class="n">−3,1</td><td class="n">−7,1</td><td class="n">−11,6</td><td class="n">−25,8</td></tr>
+  <tr><td>Vänster och höger var för sig</td><td class="n">+1,7</td><td class="n">+1,3</td><td class="n">+7,8</td><td class="n">+6,4</td><td class="n">+6,8</td></tr>
+  <caption>Hur mycket sidan (L − R) ändras i förhållande till mitten (L + R) när en mix med det mesta i mitten (sidan 27 dB under mitten) går genom kodeken. I en bredare mix (sidan 19 dB under mitten) ändras sidan med joint stereo −2,7 dB vid 128 kbit/s och −14,9 dB vid 16 kbit/s, och utan joint stereo som mest +3,6 dB. Det som tas bort vid 64 kbit/s har sin sida 13 dB under sin mitt.</caption>
+</table>
+
+<h3>Mätvärden</h3>
+<table>
+  <tr><th>kbit/s (stereo)</th><th class="n">8</th><th class="n">16</th><th class="n">24</th><th class="n">32</th><th class="n">40</th><th class="n">48</th><th class="n">56</th><th class="n">64</th><th class="n">80</th></tr>
+  <tr><td>Lågpass, kHz</td><td class="n">2,0</td><td class="n">3,7</td><td class="n">3,9</td><td class="n">5,5</td><td class="n">7,0</td><td class="n">7,5</td><td class="n">10,0</td><td class="n">11,0</td><td class="n">13,5</td></tr>
+  <tr><th>kbit/s (stereo)</th><th class="n">96</th><th class="n">112</th><th class="n">128</th><th class="n">160</th><th class="n">192</th><th class="n">224</th><th class="n">256</th><th class="n">320</th><th></th></tr>
+  <tr><td>Lågpass, kHz</td><td class="n">15,1</td><td class="n">15,6</td><td class="n">17,0</td><td class="n">17,5</td><td class="n">18,6</td><td class="n">19,4</td><td class="n">19,7</td><td class="n">20,5</td><td></td></tr>
+  <caption>AUTO-bandbredd enligt LAME:s tabell (optimum_bandwidth), interpolerad mellan raderna så att vredet kan vridas steglöst. I mono höjs gränsen 1,5 gånger, som i LAME.</caption>
+</table>
+
+<table>
+  <tr><th>Bithastighet, kbit/s</th><th class="n">320</th><th class="n">192</th><th class="n">128</th><th class="n">96</th><th class="n">64</th><th class="n">32</th></tr>
+  <tr><td>Signal–brusförhållande under 15 kHz</td><td class="n">27,7 dB</td><td class="n">20,4 dB</td><td class="n">16,3 dB</td><td class="n">13,6 dB</td><td class="n">10,1 dB</td><td class="n">6,7 dB</td></tr>
+  <caption>Mätt på en musikliknande testsignal. SNR är lågt redan vid 128 kbit/s, men bruset ligger under maskeringströskeln; NMR är det relevanta måttet.</caption>
+</table>
+
+<table>
+  <tr><th>Blocklängd</th><th class="n">1,3 ms</th><th class="n">2,7 ms</th><th class="n">5,3 ms</th><th class="n">10,7 ms</th><th class="n">21,3 ms</th></tr>
+  <tr><td>Brus 20–3,3 ms före ett klick</td><td class="n">tyst</td><td class="n">tyst</td><td class="n">−68,6 dBFS</td><td class="n">−64,4 dBFS</td><td class="n">−63,4 dBFS</td></tr>
+  <caption>Pre-echo växer med blocklängden.</caption>
+</table>
+
+<p>Uppmätt bithastighet vid 32, 64, 128 och 256 kbit/s: 31,9–32,0, 63,7–63,9, 127,4–127,8 och 254,7–255,7 kbit/s. Vid 64 kbit/s ligger det borttagna ljudet 13 dB under musiken.</p>
+
+<!-- ===================================================================================== -->
+<h2 id="kedja">8. Signalkedja, nivåer och latens</h2>
+
+<h3>8.1 Ordningen</h3>
+<p>Alla sex ordningar kan väljas under <span class="k global">SIGNAL CHAIN</span>:</p>
+<ul>
+  <li><strong>Tube &gt; Tape &gt; Codec</strong> (standard) och <strong>Tape &gt; Tube &gt; Codec</strong>: en analog inspelning som sedan kodas. Kodekens artefakter ligger överst.</li>
+  <li><strong>Codec &gt; Tube &gt; Tape</strong> och <strong>Codec &gt; Tape &gt; Tube</strong>: en kodad fil genom analog utrustning. Bandet mjukar upp artefakterna, och röret ger nytt innehåll ovanför kodekens lågpass.</li>
+  <li><strong>Tube &gt; Codec &gt; Tape</strong> och <strong>Tape &gt; Codec &gt; Tube</strong>: kodeken mitt i den analoga kedjan.</li>
+</ul>
+<p>Röret och bandet har var sin översampling (4× vid 44,1/48 kHz, 2× vid 88,2/96 kHz, ingen vid 176,4/192 kHz) och kan därför stå var som helst, också med kodeken emellan. Emfasen ligger runt röret och runt bandet var för sig och följer med dem i alla ordningar. Vid byte av ordning tonas det bearbetade ljudet över till originalet och tillbaka, utan klick.</p>
+
+<h3 id="kalibrering">8.2 Nivåer och kalibrering</h3>
+<p>Rörets och bandets <span class="k">DRIVE</span> kompenserar utnivån; <span class="k global">INPUT</span> gör det inte. INPUT +6 dB ger alltså både mer mättnad och starkare ljud. Jämna ut med <span class="k global">OUTPUT</span> och jämför in och ut på mätarna under <span class="k">LEVELS</span>.</p>
+<p><strong>Kalibrering.</strong> Texten ovanför nivåmätarna, till exempel <span class="k">0 VU = −18 dBFS</span>, visar vilken nivå röret och bandet behandlar som 0 VU. Klicka på den för att välja mellan −24 och −8 dBFS i steg om 2 dB; −18 dBFS följer EBU R 68 och −20 dBFS SMPTE RP 155. Ligger studion eller mixen på en annan nivå, flyttas 0 VU dit. En ton på den valda nivån driver röret och bandet precis som −18 dBFS gör vid standardkalibreringen, med samma distorsion och samma nivå ut (inom 0,01 dB). VU-mätaren följer kalibreringen. Bandbruset anges i dBFS och ändras inte.</p>
+<p>Kalibreringen hör till studion, inte till ljudet: den sparas med projektet men inte i förinställningar, och A/B, ångra och byte av förinställning lämnar den orörd. Med <em>Use … dBFS for new instances</em> i menyn startar nya instanser med samma val. Det sparas i <code>~/Library/Application Support/Lindra Audio/Slitage/Settings.xml</code>.</p>
+
+<h3 id="emfas">8.3 Emfas</h3>
+<p><span class="k global">EMPHASIS</span> lägger en bashylla (<span class="k global">LOW</span>, ±12 dB vid 30–500 Hz) och en diskanthylla (<span class="k global">HIGH</span>, ±12 dB vid 1–12 kHz) före röret och före bandet, och den exakt motsatta kurvan efter var och en, som förbetoningen i en bandspelare eller en radiolänk. <span class="k global">FREQ</span> är frekvensen där hyllan når halva sin förstärkning i dB. Förbetoningen är skalad till 0 dB vid 1 kHz, så inriktningstonen driver röret och bandet som utan emfas.</p>
+<p>Där röret och bandet är linjära tar kurvorna ut varandra: vid −50 dBFS är frekvensgången rak inom 0,02 dB med vilken emfas som helst. Emfasen ändrar bara vilka frekvenser som mättas först, och färgar distorsionen och bruset på vägen ut:</p>
+<ul>
+  <li><span class="k global">LOW</span> +6 dB vid 300 Hz driver basen hårdare in i röret. En ton på 100 Hz genom 12AX7 vid +18 dB får 11,3 % THD i stället för 3,2 %, och 1,6 % med LOW −6 dB.</li>
+  <li><span class="k global">HIGH</span> +6 dB vid 3 kHz mättar bandets diskant tidigare. En stark ton på 6 kHz kommer ut 3,0 dB lägre vid 15 ips och +6 dB.</li>
+  <li>Samma HIGH sänker bandbruset, som uppstår mellan förbetoningen och avbetoningen: −62,7 dBFS i stället för −60,1 dBFS.</li>
+</ul>
+<p>Ändringar glider under 30 ms, och avbetoningen följer förbetoningen exakt också medan vreden rör sig. Med båda hyllorna på 0 dB kopplas emfasen ur, och signalen går igenom bitexakt.</p>
+
+<h3>8.4 Latens</h3>
+<p>Slitage har två latenslägen. I båda är latensen konstant och rapporteras till musikprogrammet, som kompenserar automatiskt (PDC).</p>
+<table>
+  <tr><th>Samplingsfrekvens</th><th class="n">44,1 kHz</th><th class="n">48 kHz</th><th class="n">88,2 kHz</th><th class="n">96 kHz</th><th class="n">176,4 kHz</th><th class="n">192 kHz</th></tr>
+  <tr><td>Normal, ms</td><td class="n">59,3</td><td class="n">55,3</td><td class="n">57,6</td><td class="n">53,8</td><td class="n">56,5</td><td class="n">52,8</td></tr>
+  <tr><td>Normal, sampel</td><td class="n">2615</td><td class="n">2654</td><td class="n">5084</td><td class="n">5162</td><td class="n">9972</td><td class="n">10128</td></tr>
+  <tr><td>LOW LATENCY, ms</td><td class="n">4,35</td><td class="n">4,12</td><td class="n">2,70</td><td class="n">2,60</td><td class="n">1,59</td><td class="n">1,58</td></tr>
+  <tr><td>LOW LATENCY, sampel</td><td class="n">192</td><td class="n">198</td><td class="n">238</td><td class="n">250</td><td class="n">281</td><td class="n">304</td></tr>
+  <caption>Uppmätt i testerna. Med alla sektioner avstängda är utsignalen insignalen fördröjd exakt så här mycket, bit för bit, i båda lägena.</caption>
+</table>
+<p>I normalläget består latensen av två av kodekens längsta block (2 × 1024 sampel vid 48 kHz), bandets svajfördröjning på 10 ms (mitten av den fördröjning som wow och flutter varierar), rörets och bandets översamplingsfilter (cirka 1,3 ms vardera vid 44,1/48 kHz) och slutstegets inre översampling (0,08–0,09 ms, för alla rörtyper).</p>
+
+<h3 id="lag-latens">8.5 Läget LOW LATENCY</h3>
+<p>För inspelning och medhörning genom Slitage. Knappen <span class="k global">LOW LATENCY</span> nederst till höger:</p>
+<ul>
+  <li><strong>tar kodeken ur kedjan</strong>, eftersom ett kodekblock är längre än läget tillåter. Kodekens band visar ”off in low-latency mode” och goniometern LOW LATENCY;</li>
+  <li><strong>kortar bandets svajfördröjning</strong> från 10 ms till 1,5 ms;</li>
+  <li><strong>begränsar wow</strong> mjukt till vad den korta fördröjningen rymmer, omkring 0,5 % toppavvikelse. Upp till 70 % av gränsen (cirka 0,35 %, WOW ≈ 38 %) är wow oförändrad. Flutter påverkas inte.</li>
+</ul>
+<p>Röret och bandet behåller sin översampling och sin modell och låter likadant i båda lägena, bortsett från wow-gränsen.</p>
+<p><strong>Byte av läge.</strong> Utsignalen tonas ut på 10 ms, läget byts, Slitage väntar tills den nya signalvägen är fylld och tonar sedan in på 10 ms. Vid 48 kHz är det tyst i 27 ms vid byte till LOW LATENCY och 79 ms vid byte tillbaka. Bytet ger inget klick, och efteråt ligger signalen exakt i tid med den nya latensen. Musikprogrammet får den nya latensen direkt; en del program uppdaterar fördröjningskompensationen först när uppspelningen stoppas, så byt läge när transporten står still.</p>
+<p><strong>Sparas med projektet.</strong> Latensläget hör till sessionen, inte till ljudet: det sparas med projektet men inte i förinställningar, och A/B, ångra och byte av förinställning lämnar det orört. Det är ingen parameter och kan inte automatiseras.</p>
+
+<h3>8.6 Bypass</h3>
+<p><span class="k">BYPASS</span> och musikprogrammets egen förbikoppling behåller latensen, så inget hoppar i tid vid jämförelser.</p>
+
+<!-- ===================================================================================== -->
+<h2 id="forinstallningar">9. Förinställningar</h2>
+
+<p>Alla förinställningar håller 0 VU-tonen inom 0,2 dB av insignalens nivå, utom <em>Bad Connection</em>, där förlorade block blir tystnad. I <em>Underwater Robot</em> (8 kbit/s) beror nivån på var tonen hamnar i kodekens block, från −1,7 till +1,2 dB; i medel håller den 0,2 dB. Latensläget och kalibreringen ingår inte i förinställningarna.</p>
+<table>
+  <tr><th style="width:30%">Namn</th><th>Innehåll</th></tr>
+  <tr><th colspan="2">Starting Points</th></tr>
+  <tr><td>Default</td><td>Rör, band och kodek tillsammans, alla försiktigt.</td></tr>
+  <tr><td>Tube Only</td><td>Ett 12AX7-steg vid +8 dB: mest andra övertonen, mjukare toppar.</td></tr>
+  <tr><td>Tape Only</td><td>15 ips, 4 dB över inriktningsnivån: mjuk kompression av toppar och en liten head bump.</td></tr>
+  <tr><td>Codec Only</td><td>Perceptuell kodning vid 128 kbit/s med långa block.</td></tr>
+  <tr><th colspan="2">Drums</th></tr>
+  <tr><td>Drum Bus Tape</td><td>Bandkompression av transienterna, blandat till 70 %.</td></tr>
+  <tr><td>Snare and Toms</td><td>Slagen driver röret in i gallerström; bandet rundar resten.</td></tr>
+  <tr><td>Room Mics Crushed</td><td>Kraftig mättnad för rumsmikrofoner: slagen planas ut och rummet kommer fram.</td></tr>
+  <tr><td>Dusty Break</td><td>3¾ ips och en kodek på 96 kbit/s: en samplad break.</td></tr>
+  <tr><th colspan="2">Bass</th></tr>
+  <tr><td>Bass Weight</td><td>Head bump runt 50 Hz vid 15 ips och övertoner som bär basen i små högtalare.</td></tr>
+  <tr><td>Bass Grit</td><td>Ett kallt, hårt drivet rör blandat till 60 %: övertoner för tydlighet, basen orörd.</td></tr>
+  <tr><td>Bass Power Amp</td><td>Ett slutsteg med 6L6GC: svag andra överton vid 0 VU. Toner 3 dB starkare når full effekt och trycks ihop.</td></tr>
+  <tr><th colspan="2">Vocals</th></tr>
+  <tr><td>Vocal Warmth</td><td>Låga övertoner och den mjuka toppen från 30 ips.</td></tr>
+  <tr><td>Vocal Density</td><td>Bandkompression av topparna, lätt underbias: en tätare, stadigare röst.</td></tr>
+  <tr><th colspan="2">Keys and Guitars</th></tr>
+  <tr><td>Electric Piano 7.5 ips</td><td>7½ ips med en aning wow: den långsamma rörelsen i en äldre inspelning.</td></tr>
+  <tr><td>Pad Drift</td><td>Långsam tonhöjdsdrift för mattor och liggande ackord.</td></tr>
+  <tr><td>Guitar Push</td><td>En 12AX7 med varm bias vid gränsen till gallerström: mjuk begränsning för rena och crunchiga partier.</td></tr>
+  <tr><td>Power Amp Crunch</td><td>Ett par EL34 drivna förbi full effekt: udda övertoner, och de starkaste ackorden trycks ihop hårt.</td></tr>
+  <tr><th colspan="2">Mix Bus and Master</th></tr>
+  <tr><td>Mix Bus Glue</td><td>Rör och band på måttlig nivå: täthet utan tydlig distorsion.</td></tr>
+  <tr><td>Mix Bus Output Stage</td><td>Ett slutsteg med 6L6GC under full effekt: andra övertonen vid 0 VU, udda övertoner bara på topparna.</td></tr>
+  <tr><td>Mix Bus 15 ips</td><td>En 15 ips-maskin på försiktig nivå: stramare bas och rundade toppar.</td></tr>
+  <tr><td>Master Tape 30 ips</td><td>Bred bandbredd och låg distorsion: den renaste maskinen, lätt överbiasad.</td></tr>
+  <tr><th colspan="2">Lo-Fi and Texture</th></tr>
+  <tr><td>Worn Cassette</td><td>Kassetthastighet och lite underbias: matt diskant, svaj och brus.</td></tr>
+  <tr><td>MP3 Dubbed to Cassette</td><td>En fil på 48 kbit/s kopierad till kassett (Codec &gt; Tape &gt; Tube): bandet mjukar upp kodekens artefakter.</td></tr>
+  <tr><td>Old MP3</td><td>96 kbit/s: lågpass vid omkring 15 kHz och lite virvlande diskant.</td></tr>
+  <tr><td>Internet Radio 2003</td><td>48 kbit/s: 7,5 kHz bandbredd och vattniga cymbaler.</td></tr>
+  <tr><td>Tape Warble</td><td>Kraftigt svaj: tonhöjden driver långsamt och skorrar snabbt.</td></tr>
+  <tr><td>Crushed Tube</td><td>Ett kallt, överstyrt rör: ena sidan klipper hårt, tätt med övertoner.</td></tr>
+  <tr><td>Cold Output Stage</td><td>Slutrör med kall bias: övergångsdistorsion, förstärkningen stiger med nivån och tredje övertonen är stark.</td></tr>
+  <tr><td>Lo-Fi Parallel</td><td>Allt på en gång, blandat under originalet (mix 35 %). Utan wow, som parallellt med originalet skulle kamfiltrera som en flanger.</td></tr>
+  <tr><td>Underwater Robot</td><td>8 kbit/s: bara de starkaste delarna överlever. OUTPUT +8,3 dB tar igen nivån som kodeken tappar.</td></tr>
+  <tr><th colspan="2">Network</th></tr>
+  <tr><td>Phone Call</td><td>Smalt band, förvrängt och utsmetat: en röst på en dålig linje.</td></tr>
+  <tr><td>Video Call Dropouts</td><td>Förlorade paket döljs genom upprepning: det typiska stammandet.</td></tr>
+  <tr><td>Bad Connection</td><td>Vart femte paket förloras, som tystnad.</td></tr>
+</table>
+
+<!-- ===================================================================================== -->
+<h2 id="parametrar">10. Parameterlista</h2>
+<p>Alla 30 parametrar kan automatiseras. Namnen är de som syns i musikprogrammets automation. Latensläget och kalibreringen är inga parametrar (<a href="#kalibrering">avsnitt 8.2</a> och <a href="#lag-latens">8.5</a>). Under vreden går värdena också att skriva in (<a href="#granssnitt">kapitel 4</a>).</p>
+<table>
+  <tr><th>Namn</th><th>Område</th><th>Standard</th></tr>
+  <tr><td>Input</td><td>−24 … +24 dB</td><td>0 dB</td></tr>
+  <tr><td>Output</td><td>−24 … +24 dB</td><td>0 dB</td></tr>
+  <tr><td>Mix</td><td>0 … 100 %</td><td>100 %</td></tr>
+  <tr><td>Bypass</td><td>av/på</td><td>av</td></tr>
+  <tr><td>Signal Chain</td><td>Tube &gt; Tape &gt; Codec, Tape &gt; Tube &gt; Codec, Codec &gt; Tube &gt; Tape, Codec &gt; Tape &gt; Tube, Tube &gt; Codec &gt; Tape, Tape &gt; Codec &gt; Tube</td><td>Tube &gt; Tape &gt; Codec</td></tr>
+  <tr><td>Emphasis Low</td><td>−12 … +12 dB</td><td>0 dB</td></tr>
+  <tr><td>Emphasis Low Freq</td><td>30 … 500 Hz</td><td>120 Hz</td></tr>
+  <tr><td>Emphasis High</td><td>−12 … +12 dB</td><td>0 dB</td></tr>
+  <tr><td>Emphasis High Freq</td><td>1 … 12 kHz</td><td>4 kHz</td></tr>
+  <tr><td>Tube On</td><td>av/på</td><td>på</td></tr>
+  <tr><td>Tube Type</td><td>12AX7, 12AT7, 12AU7, 6L6GC, EL34</td><td>12AX7</td></tr>
+  <tr><td>Tube Drive</td><td>−12 … +36 dB</td><td>+6 dB</td></tr>
+  <tr><td>Tube Bias</td><td>−100 … +100 %</td><td>0 %</td></tr>
+  <tr><td>Tape On</td><td>av/på</td><td>på</td></tr>
+  <tr><td>Tape Speed</td><td>1 7/8, 3 3/4, 7 1/2, 15, 30 ips</td><td>15 ips</td></tr>
+  <tr><td>Tape Drive</td><td>−12 … +24 dB</td><td>0 dB</td></tr>
+  <tr><td>Tape Bias</td><td>−100 … +100 %</td><td>0 %</td></tr>
+  <tr><td>Wow</td><td>0 … 100 %</td><td>0 %</td></tr>
+  <tr><td>Flutter</td><td>0 … 100 %</td><td>0 %</td></tr>
+  <tr><td>Tape Noise</td><td>av, −100 … −40 dBFS</td><td>av</td></tr>
+  <tr><td>Codec On</td><td>av/på</td><td>på</td></tr>
+  <tr><td>Bitrate</td><td>8 … 320 kbit/s</td><td>128 kbit/s</td></tr>
+  <tr><td>Block Size</td><td>1.3, 2.7, 5.3, 10.7, 21.3 ms</td><td>21.3 ms</td></tr>
+  <tr><td>Auto Bandwidth</td><td>av/på</td><td>på</td></tr>
+  <tr><td>Bandwidth</td><td>1 … 20 kHz</td><td>16 kHz</td></tr>
+  <tr><td>Joint Stereo</td><td>av/på</td><td>på</td></tr>
+  <tr><td>Jitter</td><td>0 … 100 %</td><td>0 %</td></tr>
+  <tr><td>Packet Loss</td><td>0 … 90 %</td><td>0 %</td></tr>
+  <tr><td>Loss Mode</td><td>Gap, Repeat</td><td>Gap</td></tr>
+  <tr><td>Hear Removed</td><td>av/på</td><td>av</td></tr>
+</table>
+<p class="small muted">Hela värden lagras exakt. 0 dB är exakt förstärkningen 1, så Slitage är bitexakt när sektionerna är avstängda.</p>
+
+<!-- ===================================================================================== -->
+<h2 id="matvarden">11. Mätvärden och verifiering</h2>
+
+<p>Tre testprogram körs varje gång Slitage byggs, och alla siffror i manualen kommer från dem.</p>
+<ul>
+  <li><strong>DSP-testerna</strong> mäter ljudmotorn: transformens rekonstruktion; bitexakt fördröjning och tidsjustering i båda latenslägena; klickfria byten av ordning och latensläge; bithastighet, lågpass, pre-echo, joint stereo, paketförlust och jitter; rörets övertoner och vikning; slutrören mot databladen, deras övertoner, bias, halvbandsfilter och vikning; kalibreringen; emfasen, också medan vreden rör sig; bandets frekvensgång, MOL, bias, brus och svaj (även wow-gränsen i LOW LATENCY); VU-mätarens ballistik och kalibrering; att oskilloskopets och goniometerns bilder ligger rätt i tid; tålighet mot slumpmässiga blockstorlekar, extrema nivåer och ogiltiga tal; processorlast.</li>
+  <li><strong>Plugintesterna</strong> kör pluginet som ett musikprogram gör: parametrar, latens och latensläge, bypass och mix, nivåmatchning (också för varje förinställning), alla samplingsfrekvenser och blockstorlekar från 1 till 8192 sampel, sparade inställningar, kalibreringen, förinställningar, A/B, ångra (också för omkopplare), inskrivna värden, slumpmässig automation, att plattorna följer signalkedjans sex ordningar, och skärmbilder av gränssnittet.</li>
+  <li><strong>Värdtesterna</strong> laddar de installerade AU- och VST3-versionerna och kontrollerar att båda beter sig likadant. Audio Unit-versionen kontrolleras dessutom med Apples <code>auval</code>.</li>
+</ul>
+
+<table>
+  <tr><th>Test</th><th>Resultat</th></tr>
+  <tr><td>MDCT-transformen, alla blocklängder och samplingsfrekvenser</td><td>Rekonstruktionsfel −132,5 dB (gräns −110 dB)</td></tr>
+  <tr><td>Alla sektioner av, båda latenslägena, alla samplingsfrekvenser</td><td>Bitexakt fördröjning</td></tr>
+  <tr><td>Byte till LOW LATENCY och tillbaka medan en ton spelar (48 kHz)</td><td>Inget klick; tyst 27,3 ms respektive 79,3 ms; därefter bitexakt med den nya latensen och samma nivå som vid start i det läget (±0,001 dB)</td></tr>
+  <tr><td>Wow och flutter 100 % i LOW LATENCY</td><td>Wow begränsad till 0,51 % (uppmätt 0,54 % topp); fördröjningen rör sig högst 1,41 ms av de 1,48 ms den rymmer</td></tr>
+  <tr><td>Nivån för 0 VU-tonen, fem olika inställningar</td><td>−18,00 dBFS (±0,01 dB)</td></tr>
+  <tr><td>Nivån för 0 VU-tonen, alla förinställningar</td><td>Inom 0,07 dB (gräns 0,2 dB), utom förluster som tystnad; vid 8 kbit/s i medel över tonens läge i blocken</td></tr>
+  <tr><td>Kalibrering −24 till −8 dBFS</td><td>Samma distorsion och nivå för en ton vid 0 VU som vid −18 dBFS (inom 0,01 dB)</td></tr>
+  <tr><td>Förstärkarrörens nivåkompensation, alla typer och drive</td><td>Högst 0,05 dB fel</td></tr>
+  <tr><td>Förstärkarrörens vikning, 9 kHz vid +24 dB drive</td><td>−90,5 dB</td></tr>
+  <tr><td>Slutrören mot databladen</td><td>Viloström inom 3 %; uteffekt, anod- och skärmström vid full effekt inom 5 %</td></tr>
+  <tr><td>Slutrörens nivåkompensation, alla typer, drive och bias</td><td>Högst 0,08 dB fel (gräns 0,25 dB)</td></tr>
+  <tr><td>Slutrörens vikning, 9 kHz vid +24 dB drive</td><td>6L6GC −102,1 dB, EL34 −89,5 dB (gräns −70 dB)</td></tr>
+  <tr><td>Slutrörens halvbandsfilter</td><td>Rippel 0,000008 dB upp till 24 kHz (gräns 0,0001 dB); spegelfrekvenser och vikning −120,6 dB (gräns −120 dB)</td></tr>
+  <tr><td>Emfas runt en ren fördröjning, medan alla vred rör sig</td><td>Restfel −143,5 dB (gräns −100 dB)</td></tr>
+  <tr><td>Bandets frekvensgång jämfört med konstruktionskurvan</td><td>Högst 0,05 dB avvikelse</td></tr>
+  <tr><td>Bandbrus inställt på −60 dBFS</td><td>−60,06 dB</td></tr>
+  <tr><td>Paketförlust 20 %</td><td>17,6 % av 284 block, i snitt 2,00 block per skur</td></tr>
+  <tr><td>Jitter 100 %</td><td>1,65 ms RMS (konstruktion: 1,5 ms per block)</td></tr>
+  <tr><td>Avkodat + borttaget</td><td>= originalet (med flyttalsprecision)</td></tr>
+  <tr><td>Två byten av ordningen medan en ton spelar</td><td>Inget klick</td></tr>
+  <tr><td>VU-nålen, en sinuston som slås på</td><td>99 % efter 300,0 ms, översväng 1,25 % (IEC 60268-17: 300 ms ± 10 %, 1–1,5 %)</td></tr>
+  <tr><td>Rörets VU-mätare med 0 VU-tonen</td><td>−15,0 VU vid +6 dB drive och 0,0 VU vid +21 dB</td></tr>
+  <tr><td>Oskilloskopet, båda latenslägena</td><td>Bandets utsignal ligger exakt i tid med insignalen (korrelation 0,997 vid 15 ips)</td></tr>
+  <tr><td>Goniometern</td><td>Kodekens utsignal ligger exakt i tid med insignalen i båda kanalerna; mono förblir mono, med och utan joint stereo</td></tr>
+</table>
+
+<h3>Processorlast</h3>
+<table>
+  <tr><th>Samplingsfrekvens</th><th class="n">44,1 kHz</th><th class="n">48 kHz</th><th class="n">96 kHz</th></tr>
+  <tr><td>Allt påslaget, stereo</td><td class="n">5,0 %</td><td class="n">5,4 %</td><td class="n">8,0 %</td></tr>
+  <tr><td>Allt påslaget, EL34 vid +18 dB</td><td class="n"></td><td class="n">9,4 %</td><td class="n"></td></tr>
+  <caption>Andel av en processorkärna i realtid, uppmätt på en Apple M5 Pro.</caption>
+</table>
+
+<!-- ===================================================================================== -->
+<h2 id="referenser">12. Referenser</h2>
+
+<h3>Röret</h3>
+<ol class="refs">
+  <li>N. Koren, ”Improved VT models for SPICE simulations”, <em>Glass Audio</em>, vol. 8, nr 5, 1996.</li>
+  <li>K. Dempwolf och U. Zölzer, ”A physically-motivated triode model for circuit simulations”, <em>Proc. 14th Int. Conf. on Digital Audio Effects (DAFx-11)</em>, Paris, 2011.</li>
+  <li>J. Parker, V. Zavalishin och E. Le Bivic, ”Reducing the aliasing of nonlinear waveshaping using continuous-time convolution”, <em>Proc. DAFx-16</em>, Brno, 2016.</li>
+  <li>S. Bilbao, F. Esqueda, J. Parker och V. Välimäki, ”Antiderivative antialiasing for memoryless nonlinearities”, <em>IEEE Signal Processing Letters</em>, vol. 24, nr 7, 2017.</li>
+  <li>J. Pakarinen och D. T. Yeh, ”A review of digital techniques for modeling vacuum-tube guitar amplifiers”, <em>Computer Music Journal</em>, vol. 33, nr 2, 2009.</li>
+  <li>General Electric, <em>6L6-GC Beam Pentode</em>, datablad (klass AB1, push-pull).</li>
+  <li>Ei-RC, <em>EL34</em>, datablad (anod- och överföringskurvor, push-pull med fast bias).</li>
+</ol>
+
+<h3>Bandet</h3>
+<ol class="refs" start="8">
+  <li>D. C. Jiles och D. L. Atherton, ”Theory of ferromagnetic hysteresis”, <em>Journal of Magnetism and Magnetic Materials</em>, vol. 61, 1986, s. 48–60.</li>
+  <li>J. Chowdhury, ”Real-time physical modelling for analog tape machines”, <em>Proc. 22nd Int. Conf. on Digital Audio Effects (DAFx-19)</em>, Birmingham, 2019.</li>
+  <li>R. L. Wallace, ”The reproduction of magnetically recorded signals”, <em>Bell System Technical Journal</em>, vol. 30, 1951.</li>
+  <li>H. N. Bertram, <em>Theory of Magnetic Recording</em>, Cambridge University Press, 1994.</li>
+  <li>IEC 60094, <em>Magnetic tape sound recording and reproducing systems</em>; NAB-standarden för rullband; AES-utjämningen för 30 ips.</li>
+  <li>IEC 60386, <em>Method of measurement of speed fluctuations in sound recording and reproducing equipment</em>.</li>
+</ol>
+
+<h3>Kodeken och hörseln</h3>
+<ol class="refs" start="14">
+  <li>ISO/IEC 11172-3:1993, <em>Coding of moving pictures and associated audio for digital storage media at up to about 1,5 Mbit/s – Part 3: Audio</em> (MPEG-1 Audio), bilaga D: psykoakustiska modeller.</li>
+  <li>J. P. Princen och A. B. Bradley, ”Analysis/synthesis filter bank design based on time domain aliasing cancellation”, <em>IEEE Trans. Acoustics, Speech, and Signal Processing</em>, vol. 34, nr 5, 1986.</li>
+  <li>J. D. Johnston, ”Transform coding of audio signals using perceptual noise criteria”, <em>IEEE Journal on Selected Areas in Communications</em>, vol. 6, nr 2, 1988.</li>
+  <li>M. R. Schroeder, B. S. Atal och J. L. Hall, ”Optimizing digital speech coders by exploiting masking properties of the human ear”, <em>Journal of the Acoustical Society of America</em>, vol. 66, nr 6, 1979.</li>
+  <li>E. Terhardt, ”Calculating virtual pitch”, <em>Hearing Research</em>, vol. 1, 1979.</li>
+  <li>E. Zwicker och E. Terhardt, ”Analytical expressions for critical-band rate and critical bandwidth as a function of frequency”, <em>Journal of the Acoustical Society of America</em>, vol. 68, nr 5, 1980.</li>
+  <li>H. Fastl och E. Zwicker, <em>Psychoacoustics: Facts and Models</em>, 3:e uppl., Springer, 2007.</li>
+  <li>T. Painter och A. Spanias, ”Perceptual coding of digital audio”, <em>Proceedings of the IEEE</em>, vol. 88, nr 4, 2000.</li>
+  <li>K. Brandenburg, ”MP3 and AAC explained”, <em>AES 17th International Conference</em>, 1999.</li>
+  <li>M. Erne, ”Perceptual audio coders: what to listen for”, <em>AES 111th Convention</em>, New York, 2001.</li>
+  <li>LAME MP3-kodaren, källkoden <code>libmp3lame/lame.c</code> (funktionen <code>optimum_bandwidth</code>).</li>
+  <li>E. N. Gilbert, ”Capacity of a burst-noise channel”, <em>Bell System Technical Journal</em>, vol. 39, 1960; E. O. Elliott, ”Estimates of error rates for codes on burst-noise channels”, <em>Bell System Technical Journal</em>, vol. 42, 1963.</li>
+</ol>
+
+<h3>Nivåer, mätare och emfas</h3>
+<ol class="refs" start="26">
+  <li>EBU R 68, <em>Alignment level in digital audio production equipment and in digital audio recorders</em>.</li>
+  <li>SMPTE RP 155, referensnivå för digitalt ljud (−20 dBFS).</li>
+  <li>IEC 60268-17, <em>Sound system equipment – Part 17: Standard volume indicators</em>.</li>
+  <li>R. Bristow-Johnson, ”Cookbook formulae for audio EQ biquad filter coefficients” (hyllfiltren i emfasen).</li>
+</ol>
+
+<!-- ===================================================================================== -->
+<h2 id="programmet">13. Om programmet</h2>
+<p>Slitage 1.0 kommer från Lindra Audio och hör till samma familj som resonansdämparen Lindra. Det är byggt med JUCE och licensierat under GNU Affero General Public License version 3 (se <code>LICENSE.md</code>). Format: AU, VST3, AAX och fristående app, för macOS 12 eller senare på Apple Silicon och Intel.</p>
+
+<footer>Slitage – referensmanual · version 1.0 · Lindra Audio</footer>
+</main>
+</body>
+</html>
