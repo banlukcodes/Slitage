@@ -71,7 +71,7 @@
 
 <div class="hero">
   <h1>Slitage</h1>
-  <p class="sub">Kassett och ljudkodek i ett plugin – referensmanual · version 2.0 · Lindra Audio</p>
+  <p class="sub">Kassett och ljudkodek i ett plugin – referensmanual · version 2.0.1 · Kompass</p>
   <div class="stripe" aria-hidden="true"></div>
 </div>
 
@@ -117,7 +117,7 @@
 
 <ol>
   <li>Högerklicka på <strong>Installera Slitage.command</strong> och välj <em>Öppna</em>. Skriptet kopierar Audio Unit- och VST3-versionen till din användares plugin-mappar och den fristående appen till <code>~/Applications</code>.</li>
-  <li>Starta om musikprogrammet. Slitage ligger under tillverkaren <strong>Lindra Audio</strong>.</li>
+  <li>Starta om musikprogrammet. Slitage ligger under tillverkaren <strong>Kompass</strong>.</li>
 </ol>
 
 <p>Krav: macOS 12 eller senare, Apple Silicon eller Intel, och ett värdprogram för AU eller VST3 (till exempel Logic Pro, Reaper, Ableton Live, Cubase eller Studio One). Den fristående appen behandlar ljudkortets ingång.</p>
@@ -391,7 +391,7 @@ tidsförskjutning = d · tan θ / v</div>
 <h3 id="kalibrering">7.2 Nivåer och kalibrering</h3>
 <p><span class="k tape">REC LEVEL</span> kompenserar utnivån; <span class="k global">INPUT</span> gör det inte. INPUT +6 dB ger alltså både mer mättnad och starkare ljud. Jämna ut med <span class="k global">OUTPUT</span> och jämför in och ut på mätarna under <span class="k">LEVELS</span>.</p>
 <p><strong>Kalibrering.</strong> Texten ovanför nivåmätarna, till exempel <span class="k">0 VU = −18 dBFS</span>, visar vilken nivå kassetten spelar in på bandets referensnivå. Klicka på den för att välja mellan −24 och −8 dBFS i steg om 2 dB; −18 dBFS följer EBU R 68 och −20 dBFS SMPTE RP 155. Ligger studion eller mixen på en annan nivå, flyttas referensnivån dit. En ton på den valda nivån driver bandet precis som −18 dBFS gör vid standardkalibreringen, med samma distorsion och samma nivå ut (inom 0,001 dB), och inspelningsmätaren visar 0 dB för den. Bandbruset anges i dBFS och ändras inte.</p>
-<p>Kalibreringen hör till studion, inte till ljudet: den sparas med projektet men inte i förinställningar, och A/B, ångra och byte av förinställning lämnar den orörd. Med <em>Use … dBFS for new instances</em> i menyn startar nya instanser med samma val. Det sparas i <code>~/Library/Application Support/Lindra Audio/Slitage/Settings.xml</code>.</p>
+<p>Kalibreringen hör till studion, inte till ljudet: den sparas med projektet men inte i förinställningar, och A/B, ångra och byte av förinställning lämnar den orörd. Med <em>Use … dBFS for new instances</em> i menyn startar nya instanser med samma val. Det sparas i <code>~/Library/Application Support/Kompass/Slitage/Settings.xml</code>.</p>
 
 <h3 id="emfas">7.3 Emfas</h3>
 <p><span class="k global">EMPHASIS</span> lägger en bashylla (<span class="k global">LOW</span>, ±12 dB vid 30–500 Hz) och en diskanthylla (<span class="k global">HIGH</span>, ±12 dB vid 1–12 kHz) före kassetten och den exakt motsatta kurvan efter, som förbetoningen i en bandspelare eller en radiolänk. <span class="k global">FREQ</span> är frekvensen där hyllan når halva sin förstärkning i dB. Förbetoningen är skalad till 0 dB vid 1 kHz, så inriktningstonen driver bandet som utan emfas.</p>
@@ -631,10 +631,10 @@ tidsförskjutning = d · tan θ / v</div>
 
 <!-- ===================================================================================== -->
 <h2 id="programmet">12. Om programmet</h2>
-<p>Slitage 2.0 kommer från Lindra Audio och hör till samma familj som resonansdämparen Lindra. Det är byggt med JUCE och licensierat under GNU Affero General Public License version 3 (se <code>LICENSE.md</code>). Format: AU, VST3 och fristående app, för macOS 12 eller senare på Apple Silicon och Intel; AAX efter signering.</p>
+<p>Slitage 2.0 kommer från Kompass och hör till samma familj som resonansdämparen Lindra. Det är byggt med JUCE och licensierat under GNU Affero General Public License version 3 (se <code>LICENSE.md</code>). Format: AU, VST3 och fristående app, för macOS 12 eller senare på Apple Silicon och Intel; AAX efter signering.</p>
 <p><strong>Från version 1.</strong> Version 2.0 handlar om kassetten och kodeken: röret och rullbandshastigheterna är borta, och gränssnittet är nytt. Sessioner och egna förinställningar från version 1 öppnas ändå. Ordningen blir kassetten först eller kodeken först, efter om kodeken låg före eller efter bandet; röret och bandhastigheten faller bort, och övriga reglage behåller sina värden.</p>
 
-<footer>Slitage – referensmanual · version 2.0 · Lindra Audio</footer>
+<footer>Slitage – referensmanual · version 2.0.1 · Kompass</footer>
 </main>
 </body>
 </html>

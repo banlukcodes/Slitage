@@ -69,10 +69,18 @@ public:
     static const std::vector<double>& calibrationChoices();
     static double nearestCalibration (double dbfs);
 
-    /** The default calibration for new instances, kept in a small settings file of the user's. */
+    /** The default calibration for new instances, kept in a small settings file of the user's. Until a default is
+        saved there, one saved by 2.0.0 in the folder of the maker's old name (Lindra Audio) is used. */
     static juce::File getSettingsFile();
+    static juce::File getOldSettingsFile();
     static double getDefaultCalibration();
     static bool setDefaultCalibration (double dbfs);
+
+    /** Hosts keep their own presets for a plug-in (.aupreset, .vstpreset) in ~/Library/Audio/Presets/<maker>/<plug-in>.
+        Moves the ones saved while the maker was called Lindra Audio (before 2.0.1) to the folder of its new name,
+        Kompass. A preset whose name is already taken there stays where it was. */
+    static void moveHostPresetsToNewMakerName (const juce::File& presetsFolder);
+
     double getCurrentSampleRate() const noexcept            { return preparedSampleRate; }
     int getNumProcessedChannels() const noexcept            { return preparedChannels; }
 

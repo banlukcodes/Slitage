@@ -39,5 +39,5 @@ fi
 echo "  ✓ Audio Unit:      $AU_DIR/Slitage.component"
 echo "  ✓ VST3:            $VST3_DIR/Slitage.vst3"
 echo ""
-echo "  Klart! Starta om Logic eller ditt musikprogram, så finns Slitage under Lindra Audio."
+echo "  Klart! Starta om Logic eller ditt musikprogram, så finns Slitage under Kompass."
 echo ""

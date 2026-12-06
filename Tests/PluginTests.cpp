@@ -566,31 +566,58 @@ int main (int argc, char** argv)
         check (std::equal_to<double>() (snapped, -16.0) && std::equal_to<double>() (lowest, -24.0) && std::equal_to<double>() (f.getCalibration(), -18.0),
                "a calibration between the steps snaps to the nearest (-24 ... -8 dBFS); nonsense gives -18");
 
-        // The default for new instances lives in the user's settings file. The test puts the file back as it was.
-        const auto settingsFile = SlitageAudioProcessor::getSettingsFile();
-        const auto vendorFolder = settingsFile.getParentDirectory().getParentDirectory();
-        const bool fileExisted = settingsFile.existsAsFile(), folderExisted = vendorFolder.isDirectory();
-        juce::MemoryBlock originalSettings;
+        // The default for new instances lives in the user's settings file. One saved by 2.0.0, in the folder of the
+        // maker's old name, counts until a new one is saved. The test puts both files back as they were.
+        {
+            struct KeptFile
+            {
+                explicit KeptFile (const juce::File& toKeep)
+                    : file (toKeep), vendorFolder (toKeep.getParentDirectory().getParentDirectory()),
+                      fileExisted (toKeep.existsAsFile()), folderExisted (vendorFolder.isDirectory())
+                {
+                    if (fileExisted)
+                        file.loadFileAsData (original);
+                }
 
-        if (fileExisted)
-            settingsFile.loadFileAsData (originalSettings);
+                ~KeptFile()
+                {
+                    if (fileExisted)
+                        file.replaceWithData (original.getData(), original.getSize());
+                    else if (! folderExisted)
+                        vendorFolder.deleteRecursively();
+                    else
+                        file.deleteFile();
+                }
 
-        const bool written = SlitageAudioProcessor::setDefaultCalibration (-20.0);
-        SlitageAudioProcessor g;
-        const double newDefault = g.getCalibration();
-        settingsFile.replaceWithText ("<?xml version=\"1.0\"?>\n<SOMETHING_ELSE calibration=\"-10\"/>\n");
-        SlitageAudioProcessor h;
-        const double foreignFile = h.getCalibration();
+                const juce::File file, vendorFolder;
+                const bool fileExisted, folderExisted;
+                juce::MemoryBlock original;
+            };
 
-        if (fileExisted)
-            settingsFile.replaceWithData (originalSettings.getData(), originalSettings.getSize());
-        else if (! folderExisted)
-            vendorFolder.deleteRecursively();
-        else
-            settingsFile.deleteFile();
+            const KeptFile settings (SlitageAudioProcessor::getSettingsFile()), oldSettings (SlitageAudioProcessor::getOldSettingsFile());
 
-        check (written && std::equal_to<double>() (newDefault, -20.0) && std::equal_to<double>() (foreignFile, -18.0),
-               "new instances start at the default calibration from the menu; a foreign settings file is ignored");
+            const bool written = SlitageAudioProcessor::setDefaultCalibration (-20.0);
+            SlitageAudioProcessor g;
+            const double newDefault = g.getCalibration();
+            settings.file.replaceWithText ("<?xml version=\"1.0\"?>\n<SOMETHING_ELSE calibration=\"-10\"/>\n");
+            SlitageAudioProcessor h;
+            const double foreignFile = h.getCalibration();
+
+            check (written && std::equal_to<double>() (newDefault, -20.0) && std::equal_to<double>() (foreignFile, -18.0),
+                   "new instances start at the default calibration from the menu; a foreign settings file is ignored");
+
+            settings.file.deleteFile();
+            const bool oldWritten = oldSettings.file.getParentDirectory().createDirectory()
+                                    && oldSettings.file.replaceWithText ("<?xml version=\"1.0\"?>\n<SLITAGE_SETTINGS calibration=\"-12\"/>\n");
+            SlitageAudioProcessor fromOld;
+            const double oldDefault = fromOld.getCalibration();
+            const bool rewritten = SlitageAudioProcessor::setDefaultCalibration (-14.0);
+            SlitageAudioProcessor afterNew;
+            const double newWins = afterNew.getCalibration();
+
+            check (oldWritten && rewritten && std::equal_to<double>() (oldDefault, -12.0) && std::equal_to<double>() (newWins, -14.0),
+                   "a default saved under the maker's old name (Lindra Audio) is used until a new one is saved");
+        }
 
         // A session of Slitage 1.x: three sections in six orders, a tube and five tape speeds. Its order becomes
         // the cassette first or the codec first, the tube and the tape speed are dropped, the rest keeps its values.
@@ -803,6 +830,34 @@ int main (int argc, char** argv)
         check (p.isLowLatency() && p.getEngine().isLowLatencyApplied() && std::equal_to<double>() (p.getCalibration(), -14.0),
                "presets, A/B and undo leave the latency mode and the calibration alone");
         p.setCalibration (-18.0);
+
+        // Presets a host saved in the folder of the maker's old name move to the new one. The test works in a
+        // temporary folder, not in ~/Library/Audio/Presets.
+        {
+            const auto root = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("SlitageHostPresets", "");
+            const auto oldFolder = root.getChildFile ("Lindra Audio").getChildFile ("Slitage");
+            const auto newFolder = root.getChildFile ("Kompass").getChildFile ("Slitage");
+            const auto otherPlugin = root.getChildFile ("Lindra Audio").getChildFile ("Lindra").getChildFile ("Theirs.aupreset");
+            const bool made = oldFolder.createDirectory() && newFolder.createDirectory() && otherPlugin.create()
+                              && oldFolder.getChildFile ("Mine.aupreset").replaceWithText ("mine")
+                              && oldFolder.getChildFile ("Taken.vstpreset").replaceWithText ("old")
+                              && newFolder.getChildFile ("Taken.vstpreset").replaceWithText ("new");
+
+            SlitageAudioProcessor::moveHostPresetsToNewMakerName (root);
+            const bool moved = newFolder.getChildFile ("Mine.aupreset").loadFileAsString() == "mine"
+                               && ! oldFolder.getChildFile ("Mine.aupreset").exists();
+            const bool takenKept = newFolder.getChildFile ("Taken.vstpreset").loadFileAsString() == "new"
+                                   && oldFolder.getChildFile ("Taken.vstpreset").loadFileAsString() == "old";
+
+            oldFolder.getChildFile ("Taken.vstpreset").deleteFile();
+            SlitageAudioProcessor::moveHostPresetsToNewMakerName (root);
+            const bool emptyGone = ! oldFolder.exists() && otherPlugin.existsAsFile();
+            root.deleteRecursively();
+
+            check (made && moved && takenKept && emptyGone,
+                   "presets a host saved under the maker's old name (Lindra Audio) move to Kompass; a taken name and "
+                   "another plug-in's presets stay");
+        }
     }
 
     std::printf ("\n7. Undo / redo, typed values\n");

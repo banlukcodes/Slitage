@@ -1,4 +1,4 @@
-SLITAGE 2.0 – kassett och ljudkodek
+SLITAGE 2.0.1 – kassett och ljudkodek
 ===================================
 
 Slitage är ett texturplugin som får ljud att låta inspelat på kassett,
@@ -14,7 +14,7 @@ Intel).
 
 INSTALLERA
 1. Högerklicka på "Installera Slitage.command" och välj Öppna.
-2. Starta om ditt musikprogram. Slitage finns under "Lindra Audio".
+2. Starta om ditt musikprogram. Slitage finns under "Kompass".
 
 Har du Slitage 1.0 ersätter installationen den. Sessioner och egna
 förinställningar från 1.0 öppnas i 2.0: röret och bandhastigheten finns

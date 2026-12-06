@@ -202,7 +202,10 @@ int main()
         check (! found.isEmpty(), name + ": plug-in found");
 
         for (auto* d : found)
+        {
+            check (d->manufacturerName == "Kompass", name + ": listed under the maker " + d->manufacturerName.quoted());
             latencies.push_back (testInstance (fm, *d));
+        }
 
         std::printf ("\n");
     }

@@ -663,7 +663,7 @@ void MainView::showMainMenu()
                                                                   .withTitle ("Slitage " + juce::String (params::versionString))
                                                                   .withMessage ("A compact cassette deck and a perceptual audio codec: the tape "
                                                                                 "modelled from its physics, the codec from how such codecs are "
-                                                                                "built.\n\nLindra Audio. Built with JUCE (AGPLv3).")
+                                                                                "built.\n\nKompass. Built with JUCE (AGPLv3).")
                                                                   .withButton ("OK", 1)
                                                                   .withAssociatedComponent (safe.getComponent()),
                                                               nullptr);

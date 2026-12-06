@@ -17,6 +17,31 @@ SlitageAudioProcessor::SlitageAudioProcessor()
     p.init (apvts);
     bypassParam = dynamic_cast<juce::AudioParameterBool*> (apvts.getParameter (slitage::params::bypass));
     calibration.store (getDefaultCalibration());
+
+    // Cheap when there is nothing to move: it only looks for the old folder.
+    moveHostPresetsToNewMakerName (juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Audio/Presets"));
+}
+
+void SlitageAudioProcessor::moveHostPresetsToNewMakerName (const juce::File& presetsFolder)
+{
+    const auto oldMaker = presetsFolder.getChildFile ("Lindra Audio");
+    const auto oldFolder = oldMaker.getChildFile ("Slitage");
+
+    if (! oldFolder.isDirectory())
+        return;
+
+    const auto newFolder = presetsFolder.getChildFile ("Kompass").getChildFile ("Slitage");
+
+    if (! newFolder.createDirectory())
+        return;
+
+    for (const auto& item : oldFolder.findChildFiles (juce::File::findFilesAndDirectories, false))
+        if (const auto target = newFolder.getChildFile (item.getFileName()); ! target.exists())
+            item.moveFileTo (target);
+
+    // A folder only goes if it is empty now, so a taken name or another plug-in's presets keep theirs.
+    oldFolder.deleteFile();
+    oldMaker.deleteFile();
 }
 
 //==============================================================================
@@ -46,12 +71,21 @@ void SlitageAudioProcessor::setCalibration (double dbfs)
 juce::File SlitageAudioProcessor::getSettingsFile()
 {
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+               .getChildFile ("Application Support").getChildFile ("Kompass").getChildFile ("Slitage").getChildFile ("Settings.xml");
+}
+
+juce::File SlitageAudioProcessor::getOldSettingsFile()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
                .getChildFile ("Application Support").getChildFile ("Lindra Audio").getChildFile ("Slitage").getChildFile ("Settings.xml");
 }
 
 double SlitageAudioProcessor::getDefaultCalibration()
 {
-    if (auto xml = juce::XmlDocument::parse (getSettingsFile()); xml != nullptr && xml->hasTagName (settingsTag.toString()))
+    // A default saved while the maker was called Lindra Audio counts until a new one is saved.
+    const auto file = getSettingsFile().existsAsFile() ? getSettingsFile() : getOldSettingsFile();
+
+    if (auto xml = juce::XmlDocument::parse (file); xml != nullptr && xml->hasTagName (settingsTag.toString()))
         return nearestCalibration (xml->getDoubleAttribute ("calibration", slitage::dsp::alignmentRmsDbfs));
 
     return slitage::dsp::alignmentRmsDbfs;
