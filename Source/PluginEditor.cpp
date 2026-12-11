@@ -33,8 +33,16 @@ namespace
         return v < 0 ? utf8 ("\xe2\x88\x92") + juce::String (-v) : juce::String (v);
     }
 
+    /** "2.1.0" -> "2.1"; "2.0.1" stays as it is. */
+    juce::String shortVersion (const juce::String& version)
+    {
+        return version.endsWith (".0") && version.retainCharacters (".").length() == 2 ? version.dropLastCharacters (2) : version;
+    }
+
     // ---- where things are, in the window's logical coordinates (MainView::logicalWidth x logicalHeight)
     constexpr int headerHeight = 58;
+    const juce::Rectangle<float> wordmarkArea { 62.0f, 3.0f, 220.0f, 48.0f };   // "Slitage" in the header bar
+    constexpr float wordmarkInk = 24.0f;                                       // its letters' height
     const juce::Rectangle<int> cassettePanel { 12, 70, 572, 534 }, codecPanel { 596, 70, 572, 534 }, globalPanel { 12, 616, 1156, 132 };
     const juce::Rectangle<int> cassetteBand { 22, 80, 552, 36 }, codecBand { 606, 80, 552, 36 };
     const juce::Rectangle<int> cassetteWell { 26, 126, 544, 200 }, codecWell { 610, 126, 544, 200 };
@@ -91,8 +99,8 @@ namespace
         drawCatLogo (g, { c.x - catWidth * 0.5f, c.y - catHeight * 0.5f - 1.0f, catWidth, catHeight });
 
         // "Slitage" in white, with a soft glow and a thin shadow under it
-        constexpr float inkHeight = 24.0f;
-        const juce::Rectangle<float> word (62.0f, 3.0f, 220.0f, 48.0f);
+        constexpr float inkHeight = wordmarkInk;
+        const auto word = wordmarkArea;
         {
             constexpr int pad = 20;
             juce::Image ink (juce::Image::SingleChannel, (int) word.getWidth() + 2 * pad, headerHeight, true);
@@ -306,6 +314,15 @@ MainView::MainView (SlitageAudioProcessor& p, juce::LookAndFeel& l)
     presetNameEditor.onEscapeKey = [this] { finishSavePreset (false); };
     presetNameEditor.onFocusLost = [this] { finishSavePreset (false); };
 
+    // The Update button: green gel after the name, shown only while there is a new version (or one being installed)
+    updateButton.setComponentID ("update");
+    updateButton.getProperties().set ("header", true);
+    updateButton.setClickingTogglesState (false);
+    updateButton.setToggleState (true, juce::dontSendNotification);
+    updateButton.setColour (juce::TextButton::buttonOnColourId, Accents::update.deep);
+    updateButton.onClick = [this] { updateButtonClicked(); };
+    addChildComponent (updateButton);
+
     setSize (logicalWidth, logicalHeight);
     updateHeader();
     updateSections();
@@ -322,6 +339,7 @@ void MainView::tick (float dt)
     meters.advance (dt);
     updateHeader();
     updateSections();
+    updateUpdateButton();
 }
 
 void MainView::updateHeader()
@@ -508,6 +526,9 @@ void MainView::resized()
     bypassButton.setBounds (gelAt (1056, 14, 74, 30));
     menuButton.setBounds (gelAt (1138, 14, 30, 30));
 
+    // The Update button sits right after the name, the same size whatever it says
+    updateButton.setBounds (gelAt ((int) std::ceil (wordmarkBounds().getRight()) + 16, 15, 124, 28));
+
     // ---- cassette: the power button on the band (a 28 px orb with room for its ring), the display, two
     // rows of switches and two rows of knobs in four columns
     tapePower.setBounds (cassetteBand.getRight() - 35, cassetteBand.getY() + 1, 34, 34);
@@ -649,13 +670,22 @@ void MainView::showMainMenu()
     menu.addItem (1, "User manual (svenska)");
     menu.addItem (2, "About Slitage");
 
+    const bool canUpdate = proc.updates->getStatus().state != update::Service::State::notConfigured;
+    menu.addSeparator();
+    menu.addItem (3, "Check for updates...", canUpdate);
+    menu.addItem (4, "Check for updates automatically", canUpdate, canUpdate && proc.updates->isAutomaticCheckEnabled());
+
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&menuButton),
                         [safe = juce::Component::SafePointer<MainView> (this)] (int result)
                         {
                             if (safe == nullptr)
                                 return;
 
-                            if (result == 1)
+                            if (result == 3)
+                                safe->checkForUpdatesNow();
+                            else if (result == 4)
+                                safe->proc.updates->setAutomaticCheckEnabled (! safe->proc.updates->isAutomaticCheckEnabled());
+                            else if (result == 1)
                                 safe->openManual();
                             else if (result == 2)
                                 juce::AlertWindow::showAsync (juce::MessageBoxOptions()
@@ -663,7 +693,8 @@ void MainView::showMainMenu()
                                                                   .withTitle ("Slitage " + juce::String (params::versionString))
                                                                   .withMessage ("A compact cassette deck and a perceptual audio codec: the tape "
                                                                                 "modelled from its physics, the codec from how such codecs are "
-                                                                                "built.\n\nKompass. Built with JUCE (AGPLv3).")
+                                                                                "built.\n\nKompass. Built with JUCE (AGPLv3). Source code: "
+                                                                                "github.com/banlukcodes/Slitage")
                                                                   .withButton ("OK", 1)
                                                                   .withAssociatedComponent (safe.getComponent()),
                                                               nullptr);
@@ -719,6 +750,188 @@ void MainView::openManual()
 }
 
 //==============================================================================
+juce::Rectangle<float> MainView::wordmarkBounds()
+{
+    static const float right = wordmarkRight ("Slitage", wordmarkArea, wordmarkInk);
+    return wordmarkArea.withRight (right);
+}
+
+void MainView::showUpdateForSnapshot (const update::Service::Status& status)
+{
+    updateOverride = status;
+    updateUpdateButton();
+}
+
+update::Service::Status MainView::currentUpdateStatus() const
+{
+    return updateOverride.has_value() ? *updateOverride : proc.updates->getStatus();
+}
+
+void MainView::updateUpdateButton()
+{
+    using State = update::Service::State;
+    const auto s = currentUpdateStatus();
+    const auto version = shortVersion (s.release.version);
+    juce::String text, tip;
+
+    switch (s.state)
+    {
+        case State::available:
+            text = "Update " + version;
+            tip = "Slitage " + version + " is available. Click to see what's new and install it.";
+            break;
+
+        case State::downloading:
+            text = "Updating " + juce::String (juce::roundToInt (s.progress * 100.0f)) + " %";
+            tip = "Downloading Slitage " + version + "...";
+            break;
+
+        case State::installing:
+            text = "Installing";
+            tip = "Installing Slitage " + version + "...";
+            break;
+
+        case State::installed:
+            text = "Restart DAW";
+            tip = "Slitage " + version + " is installed. Quit and reopen your DAW to use it.";
+            break;
+
+        case State::notConfigured:
+        case State::idle:
+            break;
+    }
+
+    if (text != shownUpdateText)
+    {
+        shownUpdateText = text;
+        updateButton.setButtonText (text);
+        updateButton.setTooltip (tip);
+        updateButton.setVisible (text.isNotEmpty());
+    }
+
+    // Answers to what was started in this window
+    if (awaitingInstall && s.installsFinished != installsBefore)
+    {
+        awaitingInstall = false;
+
+        if (s.installError.isEmpty())
+            showRestartMessage (s.release);
+        else
+            showInstallFailed (s.installError);
+    }
+
+    if (awaitingCheck && s.checksFinished != checksBefore)
+    {
+        awaitingCheck = false;
+
+        switch (s.state)
+        {
+            case State::available:      confirmInstall (s.release); break;
+            case State::installed:      showRestartMessage (s.release); break;
+            case State::downloading:
+            case State::installing:     break;
+            case State::notConfigured:
+            case State::idle:
+                if (s.checkError.isNotEmpty())
+                    showMessage ("Could not check for updates", s.checkError);
+                else
+                    showMessage ("Slitage is up to date", "You have the newest version, " + proc.updates->getCurrentVersion() + ".");
+                break;
+        }
+    }
+}
+
+void MainView::updateButtonClicked()
+{
+    using State = update::Service::State;
+    const auto s = currentUpdateStatus();
+
+    switch (s.state)
+    {
+        case State::available:      confirmInstall (s.release); break;
+        case State::installed:      showRestartMessage (s.release); break;
+        case State::downloading:
+        case State::installing:
+        case State::notConfigured:
+        case State::idle:           break;
+    }
+}
+
+void MainView::checkForUpdatesNow()
+{
+    awaitingCheck = true;
+    checksBefore = proc.updates->getStatus().checksFinished;
+    proc.updates->checkNow();
+}
+
+void MainView::confirmInstall (const update::Release& newRelease)
+{
+    juce::String message;
+    message << "You have Slitage " << proc.updates->getCurrentVersion() << ".";
+
+    if (newRelease.notes.isNotEmpty())
+        message << "\n\nWhat's new:\n" << newRelease.notes;
+
+    message << "\n\nSlitage downloads the update and installs it for all your DAWs. Afterwards, quit and reopen "
+               "Logic or the DAW you use. Your projects keep their settings, but a new version can sound slightly different.";
+
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                      .withIconType (juce::MessageBoxIconType::NoIcon)
+                                      .withTitle ("Slitage " + shortVersion (newRelease.version) + " is available")
+                                      .withMessage (message)
+                                      .withButton ("Install", 1)
+                                      .withButton ("Later", 0)
+                                      .withAssociatedComponent (this),
+                                  [safe = juce::Component::SafePointer<MainView> (this)] (int result)
+                                  {
+                                      if (safe != nullptr && result == 1)
+                                          safe->startInstall();
+                                  });
+}
+
+void MainView::startInstall()
+{
+    awaitingInstall = true;
+    installsBefore = proc.updates->getStatus().installsFinished;
+    proc.updates->installAvailable();
+}
+
+void MainView::showRestartMessage (const update::Release& newRelease)
+{
+    showMessage ("Slitage " + shortVersion (newRelease.version) + " is installed",
+                 "Quit and reopen Logic or the DAW you use to start using it. "
+                 "Until then, the Slitage that is already open keeps working as before.");
+}
+
+void MainView::showInstallFailed (const juce::String& error)
+{
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                      .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                      .withTitle ("The update could not be installed")
+                                      .withMessage (error + "\n\nYou can also download it from the release page "
+                                                            "and run \"Installera Slitage\" as usual.")
+                                      .withButton ("Open download page", 1)
+                                      .withButton ("Close", 0)
+                                      .withAssociatedComponent (this),
+                                  [page = proc.updates->getReleasePage()] (int result)
+                                  {
+                                      if (result == 1)
+                                          juce::URL (page).launchInDefaultBrowser();
+                                  });
+}
+
+void MainView::showMessage (const juce::String& title, const juce::String& message)
+{
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                      .withIconType (juce::MessageBoxIconType::NoIcon)
+                                      .withTitle (title)
+                                      .withMessage (message)
+                                      .withButton ("OK", 1)
+                                      .withAssociatedComponent (this),
+                                  nullptr);
+}
+
+//==============================================================================
 SlitageAudioProcessorEditor::SlitageAudioProcessorEditor (SlitageAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p), view (p, lnf)
 {
@@ -738,7 +951,7 @@ SlitageAudioProcessorEditor::SlitageAudioProcessorEditor (SlitageAudioProcessor&
 
     setSize (w, juce::roundToInt (w / aspect));
 
-    lastTickTime = juce::Time::getMillisecondCounterHiRes();
+    lastTickTime = openedAt = juce::Time::getMillisecondCounterHiRes();
     startTimerHz (60);
 }
 
@@ -777,6 +990,18 @@ void SlitageAudioProcessorEditor::timerCallback()
     const float dt = (float) juce::jlimit (0.001, 0.1, (now - lastTickTime) * 0.001);
     lastTickTime = now;
     tick (dt);
+
+    // Updates: show one that was found earlier right away, and look online (at most once a day) a little
+    // after the window has opened. Only from the real timer, so tests and hosts that open a window for a
+    // moment never go online.
+    if (! std::exchange (knownUpdateShown, true))
+        proc.updates->showKnownUpdate();
+
+    if (! updateCheckStarted && now - openedAt > 2500.0)
+    {
+        updateCheckStarted = true;
+        proc.updates->checkIfDue();
+    }
 }
 
 void SlitageAudioProcessorEditor::tick (float dt)

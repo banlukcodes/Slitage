@@ -6,6 +6,7 @@
 #include "Presets.h"
 #include "UndoHistory.h"
 #include "dsp/Engine.h"
+#include "update/UpdateService.h"
 
 class SlitageAudioProcessor : public juce::AudioProcessor
 {
@@ -90,6 +91,10 @@ public:
 
     // GUI settings stored with the session
     int editorWidth = 1180, editorHeight = 760;
+
+    /** New versions (the Update button): shared by every Slitage in the host, and silent until a window
+        asks (see update/UpdateService.h). */
+    juce::SharedResourcePointer<slitage::update::Service> updates;
 
 private:
     void process (juce::AudioBuffer<float>&, bool forceBypass);

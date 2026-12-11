@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Architectures to build")
 
-project(Slitage VERSION 2.0.1 LANGUAGES C CXX)
+project(Slitage VERSION 2.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,8 +19,14 @@ set(SLITAGE_DSP_SOURCES
     Source/dsp/AnalogSections.cpp
     Source/dsp/Engine.cpp)
 
+# Checking for, downloading and installing new versions (the Update button)
+set(SLITAGE_UPDATE_SOURCES
+    Source/update/UpdateCore.cpp
+    Source/update/UpdateService.cpp)
+
 set(SLITAGE_PLUGIN_SOURCES
     ${SLITAGE_DSP_SOURCES}
+    ${SLITAGE_UPDATE_SOURCES}
     Source/Parameters.cpp
     Source/Presets.cpp
     Source/PluginProcessor.cpp
@@ -92,6 +98,16 @@ target_link_libraries(SlitagePluginTests
     PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_audio_formats SlitageBinaryData
     PUBLIC juce::juce_recommended_config_flags)
 set_target_properties(SlitagePluginTests PROPERTIES OSX_ARCHITECTURES arm64)
+
+# Signatures, version checks and a whole update from a local "release page" into temporary folders.
+juce_add_console_app(SlitageUpdateTests PRODUCT_NAME "SlitageUpdateTests")
+target_sources(SlitageUpdateTests PRIVATE Tests/UpdateTests.cpp ${SLITAGE_UPDATE_SOURCES})
+target_include_directories(SlitageUpdateTests PRIVATE Source)
+target_compile_definitions(SlitageUpdateTests PRIVATE ${SLITAGE_DEFINITIONS})
+target_link_libraries(SlitageUpdateTests
+    PRIVATE juce::juce_data_structures
+    PUBLIC juce::juce_recommended_config_flags)
+set_target_properties(SlitageUpdateTests PROPERTIES OSX_ARCHITECTURES arm64)
 
 # Loads the built AU and VST3 exactly like a DAW does (run after building the plug-in).
 juce_add_console_app(SlitageHostTests PRODUCT_NAME "SlitageHostTests" PLUGINHOST_AU TRUE)

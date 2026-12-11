@@ -113,7 +113,7 @@ juce::ColourGradient Gel::gradient (juce::Rectangle<float> r) const
 
 const Accent& Accents::byDeepColour (juce::Colour c) noexcept
 {
-    for (const auto* a : { &cassette, &codec, &global, &bypass })
+    for (const auto* a : { &cassette, &codec, &global, &bypass, &update })
         if (a->deep == c)
             return *a;
 
@@ -140,27 +140,47 @@ void drawCatLogo (juce::Graphics& g, juce::Rectangle<float> area)
     g.fillPath (catLogoPath(), juce::AffineTransform::scale (area.getHeight()).translated (area.getX(), area.getY()));
 }
 
+namespace
+{
+    /** The wordmark's letters as a path, placed as drawWordmark() draws them (empty if the font has none). */
+    juce::Path wordmarkPath (const juce::String& text, juce::Rectangle<float> area, float inkHeight)
+    {
+        // Drawn as a path so it can be sized by its letters and given a touch of extra weight with a thin
+        // stroke, as in Lindra. The height is measured from the baseline to the top of the letters (the 'g'
+        // hangs below), so "Slitage" stands as tall as "Lindra" does.
+        juce::GlyphArrangement ga;
+        ga.addLineOfText (wordmarkFont (100.0f), text, 0.0f, 0.0f);   // baseline at y = 0
+        juce::Path path;
+        ga.createPath (path);
+        const auto b = path.getBounds();
+
+        if (b.isEmpty() || b.getY() >= 0.0f)
+            return {};
+
+        const float above = -b.getY();
+        path.applyTransform (juce::AffineTransform::translation (-b.getX(), above * 0.5f)
+                                 .scaled (inkHeight / above)
+                                 .translated (area.getX(), area.getCentreY()));
+        return path;
+    }
+}
+
 float drawWordmark (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> area, float inkHeight)
 {
-    // Drawn as a path so it can be sized by its letters and given a touch of extra weight with a thin
-    // stroke, as in Lindra. The height is measured from the baseline to the top of the letters (the 'g'
-    // hangs below), so "Slitage" stands as tall as "Lindra" does.
-    juce::GlyphArrangement ga;
-    ga.addLineOfText (wordmarkFont (100.0f), text, 0.0f, 0.0f);   // baseline at y = 0
-    juce::Path path;
-    ga.createPath (path);
-    const auto b = path.getBounds();
+    const auto path = wordmarkPath (text, area, inkHeight);
 
-    if (b.isEmpty() || b.getY() >= 0.0f)
+    if (path.isEmpty())
         return area.getX();
 
-    const float above = -b.getY();
-    path.applyTransform (juce::AffineTransform::translation (-b.getX(), above * 0.5f)
-                             .scaled (inkHeight / above)
-                             .translated (area.getX(), area.getCentreY()));
     g.fillPath (path);
     g.strokePath (path, juce::PathStrokeType (inkHeight * 0.045f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     return path.getBounds().getRight();
+}
+
+float wordmarkRight (const juce::String& text, juce::Rectangle<float> area, float inkHeight)
+{
+    const auto path = wordmarkPath (text, area, inkHeight);
+    return path.isEmpty() ? area.getX() : path.getBounds().getRight() + inkHeight * 0.0225f;   // with half the stroke
 }
 
 //==============================================================================

@@ -24,11 +24,12 @@ och efter kodningen. Inget blinkar eller skakar.
 |---|---|
 | `Source/dsp/` | Ljudmotorn: `Engine` (kedjan i två ordningar, nivåer, mix, bypass, kalibrering och konstant latens, också i LOW LATENCY), `AnalogSections` (kassetten som sektion, med egen översampling, emfas och inspelningsmätare), `TapeModel` (kassetten: bandtyperna, däcken, hysteresen, bias, utjämningen, bruset, svajet, slitaget, azimuten och generationerna), `Codec` (MDCT-kodeken med psykoakustisk modell, joint stereo, paketförlust och jitter), `Emphasis` (för- och avbetoningen runt kassetten), `Metering` (mätpunkten för inspelningsnivån), `Filters`, `Common` |
 | `Source/` | Plugin-processor, parametrar (och uppgraderingen av sessioner från 1.x), förinställningar, ångra/gör om och editorn |
+| `Source/update/` | Knappen Update: kollar efter nya versioner, kontrollerar signaturen och installerar |
 | `Source/gui/` | Utseende (`LookAndFeel`: himmel, frostat glas och gel), rattar och knappar (`Controls`), displayerna (`Views`: kassetten med inspelningsmätaren, kodekens spektrum, den klickbara signalkedjan och nivåmätarna) och Lindras kattsiluett (`CatLogo`) |
-| `Tests/` | `DspTests` (mätningar och WAV-exempel), `PluginTests` (processor och skärmbilder), `HostTests` (laddar AU och VST3 som en DAW) |
+| `Tests/` | `DspTests` (mätningar och WAV-exempel), `PluginTests` (processor och skärmbilder), `UpdateTests` (uppdateringar och signaturer), `HostTests` (laddar AU och VST3 som en DAW) |
 | `Docs/` | Manualen (byggs in i pluginet) |
 | `Installer/` | Installationsskript och LÄS MIG för zip-filen |
-| `scripts/` | `make-release.sh`: bygger, testar och packar |
+| `scripts/` | `make-release.sh` bygger, testar och packar; `publish-release.sh` lägger upp en ny version på GitHub; `make-update-key.sh` skapar nyckeln som uppdateringarna signeras med |
 | `JUCE/` | Ramverket JUCE 9 (git-submodul från github.com/juce-framework/JUCE) |
 
 ## Bygga
@@ -54,6 +55,7 @@ Allt i ett steg, med tester och zip-fil:
 ```bash
 ./build/SlitageDspTests_artefacts/Release/SlitageDspTests build/test-output        # DSP-mätningar och WAV-exempel
 ./build/SlitagePluginTests_artefacts/Release/SlitagePluginTests build/test-output  # processor och skärmbilder
+./build/SlitageUpdateTests_artefacts/Release/SlitageUpdateTests                    # uppdateringar, signaturer
 ./build/SlitageHostTests_artefacts/Release/SlitageHostTests                        # laddar AU och VST3
 auval -strict -v aufx Sltg Lnda                                                    # Apples AU-validering
 ```
@@ -79,12 +81,46 @@ DSP-testerna kontrollerar bland annat följande:
 Plugintesterna kör pluginet som en DAW gör: parametrar, latens och latensläge, bypass och mix, nivåmatchning (också
 för varje förinställning), alla samplingsfrekvenser, sparade inställningar och sessioner från 1.x, kalibreringen,
 förinställningar, A/B, ångra (också för omkopplare), inskrivna värden, slumpmässig automation, signalkedjans två
-ordningar, inspelningsmätarens tid och kalibrering, spektrumet och skärmbilder av gränssnittet i flera storlekar.
+ordningar, inspelningsmätarens tid och kalibrering, spektrumet, knappen Update och skärmbilder av gränssnittet i
+flera storlekar.
 
-## Versioner
+Uppdateringstesterna kontrollerar versionsjämförelsen, signaturerna (också en gjord med openssl, som
+`publish-release.sh` gör dem) och kontrollsummorna. De gör en hel uppdatering från en lokal kopia av releasesidan till
+tillfälliga plugin-mappar och visar att en skadad, osignerad eller felaktig uppdatering avvisas utan att något ändras.
+De kontrollerar också hur ofta pluginet frågar: högst en gång per dygn, efter ett misslyckat försök igen tidigast efter
+en timme, och inte alls med den automatiska kollen avstängd.
 
-Versionsnumret står bara i `project()` i `CMakeLists.txt`. Pluginet och skripten läser det därifrån. Manualen och
-LÄS MIG har det i klartext.
+## Uppdateringar och nya versioner
+
+Pluginet kollar högst en gång om dagen om det finns en nyare version bland projektets releaser på GitHub. Då visas en
+grön knapp, Update, i fönstret. Den som klickar ser vad som är nytt och kan installera direkt.
+
+- Var pluginet kollar står i `releaseFeed` i `Source/update/UpdateConfig.h`, nu `https://github.com/banlukcodes/Slitage/releases`.
+  Tomt betyder att knappen är avstängd.
+- Varje release har filen `slitage-update.json` med version, filnamn och SHA-256 för zip-filen. Filen är signerad med en
+  privat nyckel som bara finns på utvecklarens Mac: `~/Library/Application Support/Slitage Release/update-signing-key.pem`.
+  Den publika nyckeln ligger i `Source/update/UpdateKey.h`. Pluginet installerar bara det som är signerat med nyckeln
+  och har rätt kontrollsumma.
+- Gör en säkerhetskopia av den privata nyckeln. Utan den måste alla installera nästa version för hand en gång.
+- `scripts/make-update-key.sh` skapar nyckeln (en gång) och skriver `UpdateKey.h`.
+- Versionsnumret står bara i `project()` i `CMakeLists.txt`. Pluginet och skripten läser det därifrån. Manualen och
+  LÄS MIG har det i klartext.
+
+Så släpper du en ny version:
+
+```bash
+./scripts/make-release.sh
+git add -A
+git commit -m "Slitage 2.1" -m "Det här är nytt: ..."
+git tag -a v2.1.0 -m "Slitage 2.1"
+./scripts/publish-release.sh
+```
+
+`publish-release.sh` kräver GitHub CLI (`brew install gh`, sedan `gh auth login`). Skriptet kontrollerar versionen,
+taggen och nyckeln, skickar main och taggen till GitHub och skapar releasen med zip-filen och `slitage-update.json`.
+Brödtexten i commit-meddelandet (det andra `-m`) blir "What's new" i pluginet, så skriv den för dem som ska uppdatera.
+Sist hämtar skriptet uppdateringen från GitHub och installerar den i tillfälliga mappar, precis som pluginet gör
+(`SlitageUpdateTests --live`). Dina egna plugin-mappar rörs inte.
 
 ## Licens
 

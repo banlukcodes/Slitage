@@ -8,6 +8,8 @@
 #include "gui/LookAndFeel.h"
 #include "gui/Views.h"
 
+#include <optional>
+
 namespace slitage::ui
 {
 /** Everything in the window, laid out at one fixed logical size. The editor scales it to the window,
@@ -26,6 +28,12 @@ public:
     /** Pulls new analysis data and moves the displays one step. */
     void tick (float dt);
 
+    /** Shows the Update button as if the update service reported this (screenshots and tests). */
+    void showUpdateForSnapshot (const update::Service::Status&);
+
+    /** Where the name "Slitage" stands in the header bar: the Update button keeps clear of it. */
+    static juce::Rectangle<float> wordmarkBounds();
+
 private:
     /** The parts of the window that do not move (the sky, the header bar, the panes of glass, the bands
         and the wells of the displays), drawn once into an image. */
@@ -41,6 +49,17 @@ private:
     void updateSections();
     void setAutoBandwidth (bool shouldBeAuto);
 
+    // The Update button (see update/UpdateService.h)
+    update::Service::Status currentUpdateStatus() const;
+    void updateUpdateButton();
+    void updateButtonClicked();
+    void checkForUpdatesNow();
+    void confirmInstall (const update::Release&);
+    void startInstall();
+    void showRestartMessage (const update::Release&);
+    void showInstallFailed (const juce::String& error);
+    void showMessage (const juce::String& title, const juce::String& message);
+
     SlitageAudioProcessor& proc;
     juce::LookAndFeel& lnf;
 
@@ -53,6 +72,7 @@ private:
                redoButton { "Redo", IconButton::Icon::Redo },
                menuButton { "Menu", IconButton::Icon::Menu };
     juce::TextEditor presetNameEditor;
+    juce::TextButton updateButton;   // a green pill after the name, only while there is a new version
 
     // Cassette
     PowerButton tapePower;
@@ -88,6 +108,12 @@ private:
     double shownCalibration = 0.0;
     juce::String shownAutoBandwidth;
 
+    // The Update button
+    std::optional<update::Service::Status> updateOverride;   // set by showUpdateForSnapshot()
+    juce::String shownUpdateText;
+    bool awaitingCheck = false, awaitingInstall = false;     // answers to what was started in this window
+    int checksBefore = 0, installsBefore = 0;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainView)
 };
 } // namespace slitage::ui
@@ -107,6 +133,9 @@ public:
     /** Pulls analysis data and settles the displays immediately (used for screenshots in tests). */
     void settleForSnapshot (int frames = 90);
 
+    /** Shows the Update button as if the update service reported this (screenshots and tests). */
+    void showUpdateForSnapshot (const slitage::update::Service::Status& status)   { view.showUpdateForSnapshot (status); }
+
 private:
     void timerCallback() override;
     void tick (float dt);
@@ -115,7 +144,8 @@ private:
     slitage::ui::SlitageLookAndFeel lnf;
     slitage::ui::MainView view;
     juce::TooltipWindow tooltips { this, 650 };
-    double lastTickTime = 0.0;
+    double lastTickTime = 0.0, openedAt = 0.0;
+    bool knownUpdateShown = false, updateCheckStarted = false;   // see timerCallback()
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SlitageAudioProcessorEditor)
 };

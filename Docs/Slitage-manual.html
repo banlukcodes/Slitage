@@ -8,7 +8,7 @@
   :root {
     --text: #12324b; --dim: #4b6880; --faint: #8ba5b9; --bg: #e6f2fa; --panel: #ffffff;
     --line: #c8deee; --soft: #f0f7fc;
-    --tape: #f2870c; --codec: #0b86d4; --global: #14a07c;
+    --tape: #f2870c; --codec: #0b86d4; --global: #14a07c; --update: #2f9619;
   }
   * { box-sizing: border-box; }
   body { margin: 0; color: var(--text);
@@ -33,6 +33,7 @@
        background: linear-gradient(180deg, #ffffff, #eef6fc); white-space: nowrap; vertical-align: 0.06em; }
   .k.tape { border-color: var(--tape); color: #a2560a; } .k.codec { border-color: var(--codec); color: #075f99; }
   .k.global { border-color: var(--global); color: #0c6e55; }
+  .k.update { border-color: var(--update); color: #23720f; }
   .box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 20px; margin: 18px 0;
          box-shadow: 0 4px 14px rgba(11, 80, 140, 0.06); }
   .box > :first-child { margin-top: 0; } .box > :last-child { margin-bottom: 0; }
@@ -71,7 +72,7 @@
 
 <div class="hero">
   <h1>Slitage</h1>
-  <p class="sub">Kassett och ljudkodek i ett plugin – referensmanual · version 2.0.1 · Kompass</p>
+  <p class="sub">Kassett och ljudkodek i ett plugin – referensmanual · version 2.1 · Kompass</p>
   <div class="stripe" aria-hidden="true"></div>
 </div>
 
@@ -129,6 +130,17 @@
 
 <p>Manualen öppnas också inifrån pluginet: menyn <span class="k">⋯</span> uppe till höger → <em>User manual (svenska)</em>. Egna förinställningar sparas som filer i <code>~/Music/Slitage/Presets</code> och kan kopieras mellan datorer. Sessioner och egna förinställningar från version 1 öppnas också (<a href="#programmet">kapitel 12</a>).</p>
 
+<h3 id="uppdateringar">Uppdateringar</h3>
+<ul>
+  <li>När det finns en ny version visas en grön knapp, till exempel <span class="k update">Update 2.2</span>, direkt efter namnet uppe till vänster. Annars syns den inte.</li>
+  <li>Klicka på den, läs vad som är nytt och välj <em>Install</em>. Slitage hämtar uppdateringen och byter ut Audio Unit- och VST3-versionen, och den fristående appen om den är installerad. Knappen visar hur långt nedladdningen har kommit och blir <span class="k update">Restart DAW</span> när allt är klart. Starta sedan om Logic eller programmet du använder. Tills dess fungerar den Slitage som redan är öppen som vanligt.</li>
+  <li>Dina projekt behåller sina inställningar, men en ny version kan låta lite annorlunda. Uppdatera gärna mellan två projekt.</li>
+  <li>Slitage kollar när du öppnar dess fönster, högst en gång per dygn, genom att hämta en liten fil från Slitages sida på GitHub. Om det inte går, till exempel utan internet, görs nästa försök tidigast en timme senare. Det enda Slitage skickar med är sitt namn och versionsnummer. GitHub ser bara det som syns vid alla besök på en webbsida, som din IP-adress.</li>
+  <li>Varje uppdatering är signerad. Slitage installerar bara en uppdatering som är signerad med Slitages nyckel, kommer fram oskadd (kontrollsumman SHA-256 stämmer) och innehåller den version som utlovas. Annars ändras ingenting.</li>
+  <li>I menyn <span class="k">⋯</span> kan du kolla direkt (<em>Check for updates...</em>) eller stänga av den automatiska kollen (<em>Check for updates automatically</em>). Då frågar Slitage inte alls förrän du väljer <em>Check for updates...</em>.</li>
+  <li>Knappen finns från version 2.1. Har du en äldre version installerar du 2.1 för hand en gång; nya versioner finns också på <code>github.com/banlukcodes/Slitage/releases</code>.</li>
+</ul>
+
 <!-- ===================================================================================== -->
 <h2 id="snabbstart">3. Snabbstart</h2>
 
@@ -153,13 +165,14 @@
 <h3>Överst</h3>
 <table>
   <tr><th style="width:30%">Del</th><th>Funktion</th></tr>
+  <tr><td><span class="k update">Update 2.2</span></td><td>Syns bara när det finns en ny version. Klicka för att se vad som är nytt och installera den. Se <a href="#uppdateringar">Uppdateringar</a> i kapitel 2.</td></tr>
   <tr><td>Förinställningens namn</td><td>Klicka för menyn: fabriksförinställningarna efter kategori, egna förinställningar, <em>Save preset…</em>, <em>Show preset folder</em> och <em>Reset to default</em>. <span class="k">‹</span> <span class="k">›</span> går till föregående och nästa förinställning. En stjärna efter namnet betyder att inställningen har ändrats.</td></tr>
   <tr><td><span class="k">SAVE</span></td><td>Sparar inställningen som en egen förinställning. Skriv ett namn i fältet och tryck Enter; Escape eller ett klick utanför avbryter. Egna förinställningar ligger under <em>User presets</em> i menyn.</td></tr>
   <tr><td><span class="k">A</span> <span class="k">B</span></td><td>Två oberoende inställningar som sparas med projektet.</td></tr>
   <tr><td><span class="k">A › B</span></td><td>Kopierar den aktiva inställningen till den andra platsen (<span class="k">B › A</span> när B är aktiv).</td></tr>
   <tr><td>Ångra och gör om</td><td>Ångrar och gör om ändringar av reglagen.</td></tr>
   <tr><td><span class="k">BYPASS</span></td><td>Förbikoppling med samma latens.</td></tr>
-  <tr><td><span class="k">⋯</span></td><td>Manualen och versionsinformation.</td></tr>
+  <tr><td><span class="k">⋯</span></td><td>Manualen, versionsinformation och uppdateringar: <em>Check for updates...</em> kollar direkt, <em>Check for updates automatically</em> slår på eller av den dagliga kollen.</td></tr>
 </table>
 
 <h3>Sektionerna</h3>
@@ -523,7 +536,7 @@ tidsförskjutning = d · tan θ / v</div>
 <!-- ===================================================================================== -->
 <h2 id="matvarden">10. Mätvärden och verifiering</h2>
 
-<p>Tre testprogram körs varje gång Slitage byggs, och alla siffror i manualen kommer från dem.</p>
+<p>Fyra testprogram körs varje gång Slitage byggs, och alla siffror i manualen kommer från dem.</p>
 <ul>
   <li><strong>DSP-testerna</strong> mäter ljudmotorn:
     <ul>
@@ -548,7 +561,15 @@ tidsförskjutning = d · tan θ / v</div>
       <li>förinställningar, A/B, ångra (också för omkopplare) och inskrivna värden;</li>
       <li>slumpmässig automation;</li>
       <li>signalkedjans ordning, AUTO-bandbredden, kassettens nav och inspelningsmätare och spektrumet;</li>
-      <li>skärmbilder av gränssnittet.</li>
+      <li>knappen Update i alla lägen, och skärmbilder av gränssnittet.</li>
+    </ul>
+  </li>
+  <li><strong>Uppdateringstesterna</strong> prövar uppdateringarna från början till slut:
+    <ul>
+      <li>versionsjämförelsen, signaturerna och kontrollsummorna;</li>
+      <li>en hel uppdatering från en lokal kopia av releasesidan till tillfälliga plugin-mappar, med och utan den fristående appen;</li>
+      <li>att en skadad, osignerad eller felaktig uppdatering avvisas utan att något ändras;</li>
+      <li>hur ofta Slitage frågar, och vad det skickar med.</li>
     </ul>
   </li>
   <li><strong>Värdtesterna</strong> laddar de installerade AU- och VST3-versionerna och kontrollerar att båda beter sig likadant. Audio Unit-versionen kontrolleras dessutom med Apples <code>auval</code>.</li>
@@ -580,6 +601,8 @@ tidsförskjutning = d · tan θ / v</div>
   <tr><td>Två byten av ordningen medan en ton spelar</td><td>Inget klick</td></tr>
   <tr><td>Inspelningsmätaren</td><td>Inriktningstonen visar 0,00 dB, och 6,00 dB vid REC LEVEL +6 dB; 99 % av utslaget efter 300 ms (IEC 60268-17: 300 ms ± 10 %), utan översväng</td></tr>
   <tr><td>Spektrumet vid 64 kbit/s</td><td>Ovanför lågpasset (11,0 kHz) högst −78,0 dB avkodat; 200 Hz–4 kHz inom 0,04 dB av insignalen</td></tr>
+  <tr><td>Uppdatering till tillfälliga plugin-mappar</td><td>AU, VST3 och appen får den nya versionen; utan appen byts bara AU och VST3. En skadad, osignerad eller felaktig uppdatering avvisas och allt står kvar som förut</td></tr>
+  <tr><td>Hur ofta Slitage frågar efter uppdateringar</td><td>Nästa gång ett dygn efter en lyckad kontroll och en timme efter en misslyckad; aldrig med den automatiska kollen avstängd</td></tr>
 </table>
 
 <h3>Processorlast</h3>
@@ -631,10 +654,10 @@ tidsförskjutning = d · tan θ / v</div>
 
 <!-- ===================================================================================== -->
 <h2 id="programmet">12. Om programmet</h2>
-<p>Slitage 2.0 kommer från Kompass och hör till samma familj som resonansdämparen Lindra. Det är byggt med JUCE och licensierat under GNU Affero General Public License version 3 (se <code>LICENSE.md</code>). Format: AU, VST3 och fristående app, för macOS 12 eller senare på Apple Silicon och Intel; AAX efter signering.</p>
+<p>Slitage 2.1 kommer från Kompass och hör till samma familj som resonansdämparen Lindra. Det är byggt med JUCE och licensierat under GNU Affero General Public License version 3 (se <code>LICENSE.md</code>). Källkoden finns på <code>github.com/banlukcodes/Slitage</code>. Format: AU, VST3 och fristående app, för macOS 12 eller senare på Apple Silicon och Intel; AAX efter signering.</p>
 <p><strong>Från version 1.</strong> Version 2.0 handlar om kassetten och kodeken: röret och rullbandshastigheterna är borta, och gränssnittet är nytt. Sessioner och egna förinställningar från version 1 öppnas ändå. Ordningen blir kassetten först eller kodeken först, efter om kodeken låg före eller efter bandet; röret och bandhastigheten faller bort, och övriga reglage behåller sina värden.</p>
 
-<footer>Slitage – referensmanual · version 2.0.1 · Kompass</footer>
+<footer>Slitage – referensmanual · version 2.1 · Kompass</footer>
 </main>
 </body>
 </html>

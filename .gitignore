@@ -8,3 +8,6 @@ Ljudexempel/
 
 # macOS
 .DS_Store
+
+# Nycklar hör aldrig hemma här (uppdateringsnyckeln ligger i ~/Library/Application Support/Slitage Release)
+*.pem

@@ -65,6 +65,12 @@ namespace Accents
                                  { juce::Colour (0xffffc7b6), juce::Colour (0xffff7d5e), juce::Colour (0xffe0421f), juce::Colour (0xfff2603e) },
                                  juce::Colour (0x59b42800), juce::Colour (0x66641400) };
 
+    /** The Update button in the header: green gel, like everything that is on. */
+    inline const Accent update { juce::Colour (0xffa6ec8a), juce::Colour (0xff2f9619),
+                                 { juce::Colour (0xffc8f6b0), juce::Colour (0xff76d652), juce::Colour (0xff35a01e), juce::Colour (0xff4fb636) },
+                                 { juce::Colour (0xffbdf3a2), juce::Colour (0xff6ccf47), juce::Colour (0xff2f9619), juce::Colour (0xff47ad2e) },
+                                 juce::Colour (0x59207a10), juce::Colour (0x66124a00) };
+
     /** The accent whose deep colour this is (the header's otherwise): toggles carry it as their
         TextButton::buttonOnColourId. */
     const Accent& byDeepColour (juce::Colour) noexcept;
@@ -93,6 +99,9 @@ float catLogoWidth (float height);
     for weight). Left-aligned; the letters from baseline to ascender are inkHeight tall and centred in area.
     Returns the right edge of the ink. */
 float drawWordmark (juce::Graphics&, const juce::String& text, juce::Rectangle<float> area, float inkHeight);
+
+/** The right edge of the ink drawWordmark() would draw, without drawing it. */
+float wordmarkRight (const juce::String& text, juce::Rectangle<float> area, float inkHeight);
 
 //==============================================================================
 // The surfaces

@@ -17,11 +17,12 @@ cmake -S . -B "$BUILD" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm
 
 echo "==> Bygger AU, VST3, AAX, fristående app och testprogram"
 cmake --build "$BUILD" --target Slitage_AU Slitage_VST3 Slitage_AAX Slitage_Standalone \
-      SlitageDspTests SlitagePluginTests SlitageHostTests -j "$(sysctl -n hw.ncpu)" > /dev/null
+      SlitageDspTests SlitagePluginTests SlitageUpdateTests SlitageHostTests -j "$(sysctl -n hw.ncpu)" > /dev/null
 
 echo "==> Kör tester"
 "$BUILD/SlitageDspTests_artefacts/Release/SlitageDspTests" "$BUILD/test-output" --quick | tail -1
 "$BUILD/SlitagePluginTests_artefacts/Release/SlitagePluginTests" "$BUILD/test-output" | tail -1
+"$BUILD/SlitageUpdateTests_artefacts/Release/SlitageUpdateTests" | tail -1
 killall -9 AudioComponentRegistrar 2>/dev/null || true
 sleep 2
 auval -strict -v aufx Sltg Lnda | grep "AU VALIDATION"

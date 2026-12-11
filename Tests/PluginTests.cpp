@@ -214,6 +214,21 @@ slitage::ui::Knob* findKnob (juce::Component& c, const juce::String& paramID)
     return nullptr;
 }
 
+/** A component by its ID or by its name, anywhere in the editor. */
+juce::Component* findComponent (juce::Component& c, const juce::String& idOrName)
+{
+    for (auto* child : c.getChildren())
+    {
+        if (child->getComponentID() == idOrName || child->getName() == idOrName)
+            return child;
+
+        if (auto* found = findComponent (*child, idOrName))
+            return found;
+    }
+
+    return nullptr;
+}
+
 /** The first component of a type, anywhere in the editor. */
 template <typename T>
 T* findChild (juce::Component& c)
@@ -1222,6 +1237,70 @@ int main (int argc, char** argv)
         }
     }
     {
+        // The Update button: hidden until there is a new version, then a green pill right after the name that
+        // keeps its place and size whatever it says (nothing in the header moves while it counts)
+        SlitageAudioProcessor q;
+        std::unique_ptr<juce::AudioProcessorEditor> ed (q.createEditor());
+        auto* editor = dynamic_cast<SlitageAudioProcessorEditor*> (ed.get());
+        auto* pill = dynamic_cast<juce::TextButton*> (findComponent (*ed, "update"));
+        auto* previous = findComponent (*ed, "Previous preset");
+
+        if (editor == nullptr || pill == nullptr || previous == nullptr)
+        {
+            check (false, "the Update button and the preset strip are found in the editor");
+        }
+        else
+        {
+            using State = slitage::update::Service::State;
+            slitage::update::Service::Status status;
+            status.release.version = "2.2.0";
+            juce::StringArray shown;
+            juce::Rectangle<int> place;
+            bool samePlace = true;
+
+            for (const auto& [state, progress] : { std::pair<State, float> { State::idle, 0.0f }, { State::available, 0.0f },
+                                                   { State::downloading, 0.45f }, { State::installing, 1.0f }, { State::installed, 0.0f } })
+            {
+                status.state = state;
+                status.progress = progress;
+                editor->showUpdateForSnapshot (status);
+                shown.add (pill->isVisible() ? pill->getButtonText() : juce::String ("(hidden)"));
+
+                if (pill->isVisible())
+                {
+                    samePlace = samePlace && (place.isEmpty() || place == pill->getBounds());
+                    place = pill->getBounds();
+                }
+            }
+
+            const auto name = slitage::ui::MainView::wordmarkBounds();
+            const bool clear = (float) place.getX() >= name.getRight() + 12.0f && place.getRight() + 12 <= previous->getX()
+                               && place.getY() >= 0 && place.getBottom() <= 58;
+            // Every text it can show fits on it as it is drawn (curtailed, without dots, if it did not)
+            const auto font = pill->getLookAndFeel().getTextButtonFont (*pill, pill->getHeight());
+            const float room = (float) pill->getWidth() - 12.0f;
+            float widest = 0.0f;
+            juce::String widestText;
+
+            for (const auto* t : { "Update 2.10.1", "Updating 100 %", "Installing", "Restart DAW" })
+            {
+                if (const float w = juce::GlyphArrangement::getStringWidth (font, t); w > widest)
+                {
+                    widest = w;
+                    widestText = t;
+                }
+            }
+
+            check (widest <= room, "the widest text on the Update button, \"" + widestText + "\", fits: "
+                                       + juce::String (widest, 1) + " of " + juce::String (room, 1) + " px");
+
+            check (shown.joinIntoString (" | ") == "(hidden) | Update 2.2 | Updating 45 % | Installing | Restart DAW" && samePlace && clear,
+                   "the Update button reads " + shown.joinIntoString (" | ") + "; it stays at x " + juce::String (place.getX()) + " - "
+                       + juce::String (place.getRight()) + " in the header, between the name (to " + juce::String (name.getRight(), 1)
+                       + ") and the presets (from " + juce::String (previous->getX()) + ")");
+        }
+    }
+    {
         SlitageAudioProcessor p;
         p.prepareToPlay (fs, 800);
         TestSignal sig (fs);
@@ -1275,7 +1354,19 @@ int main (int argc, char** argv)
         ok &= snapshot (p, sig, 1180, 760, outDir.getChildFile ("editor_slot_b.png"));
         p.setLowLatency (true);
         ok &= snapshot (p, sig, 1180, 760, outDir.getChildFile ("editor_low_latency.png"));
-        check (ok && p.presets.getActiveSlot() == 1, "editor opens and renders at three sizes, with presets, in slot B and in low latency");
+
+        slitage::update::Service::Status update;   // the header when a new version is out
+        update.state = slitage::update::Service::State::available;
+        update.release.version = "2.2.0";
+        const auto showUpdate = [&update] (juce::Component& c)
+        {
+            if (auto* e = dynamic_cast<SlitageAudioProcessorEditor*> (&c))
+                e->showUpdateForSnapshot (update);
+        };
+        ok &= snapshot (p, sig, 1180, 760, outDir.getChildFile ("editor_update.png"), showUpdate);
+        ok &= snapshot (p, sig, 1000, 644, outDir.getChildFile ("editor_update_small.png"), showUpdate);
+        check (ok && p.presets.getActiveSlot() == 1,
+               "editor opens and renders at three sizes, with presets, in slot B, in low latency and with the Update button");
     }
 
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED", failures, failures == 1 ? "" : "s");
